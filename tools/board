@@ -1,0 +1,35 @@
+#!/bin/sh
+# Command-line access to the intent board, for people and for agents whose
+# harness has no hooks.
+#
+#   board list                      show everyone's current work
+#   board claim "what I am doing"   announce work (uncommitted files are attached)
+#   board done                      remove your entries
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "board: not in a git repository" >&2; exit 1; }
+[ -f "$root/.board.env" ] && . "$root/.board.env"
+if [ -z "$BOARD_URL" ] || [ -z "$BOARD_TOKEN" ] || [ -z "$BOARD_ROOM" ]; then
+  echo "board: set BOARD_URL, BOARD_TOKEN and BOARD_ROOM in $root/.board.env" >&2
+  exit 1
+fi
+who=${BOARD_WHO:-$(git config user.name 2>/dev/null)}
+who=${who:-$(id -un)}
+base="$BOARD_URL/r/$BOARD_ROOM"
+
+call() {
+  curl --silent --show-error --fail-with-body --max-time 10 \
+    --header "Authorization: Bearer $BOARD_TOKEN" \
+    --header "X-Board-Who: $who" "$@"
+}
+
+case "$1" in
+  list) call "$base/intents" ;;
+  claim)
+    [ -n "$2" ] || { echo "usage: board claim \"what I am doing\"" >&2; exit 1; }
+    files=$(git -C "$root" status --porcelain 2>/dev/null | cut -c4- | head -n 40 | tr '\n' ',' | tr -d '\r"')
+    printf '%s' "$2" | call --request POST "$base/claim" \
+      --header "X-Board-Files: $files" --header "Content-Type: text/plain" --data-binary @-
+    ;;
+  done) call --request DELETE "$base/intents" ;;
+  *) echo "usage: board list | claim \"what I am doing\" | done" >&2; exit 1 ;;
+esac
