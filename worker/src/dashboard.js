@@ -152,7 +152,7 @@ const page = (nonce) => `<!doctype html>
         block.appendChild(document.createElement("div")).textContent = i.summary;
         const id = block.appendChild(document.createElement("div"));
         id.className = "session";
-        id.textContent = "session " + i.session;
+        id.textContent = i.source === "claim" ? "claim, written by hand" : "prompt, session " + i.session;
       }
 
       const files = cell(row, "", "files");

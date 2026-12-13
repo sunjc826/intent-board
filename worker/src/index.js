@@ -140,8 +140,8 @@ export class Room extends DurableObject {
         return text(`summary is ${summary.length} characters; the limit is ${MAX_SUMMARY}\n`, 400);
       }
       await recordCheckout();
-      await this.putIntent(state, { who, session: manualSession(checkout), checkout, summary, status: "working", updated: now });
-      return text(`claimed.\n${render(state, now, who, true)}`);
+      await this.putIntent(state, { who, session: manualSession(checkout), checkout, source: "claim", summary, status: "working", updated: now });
+      return text(reply(render(state, now, who, true), "claim", summary));
     }
 
     if (action === "hook") {
@@ -159,16 +159,8 @@ export class Room extends DurableObject {
         const prompt = clean(event.prompt, MAX_BODY);
         const summary = prompt.length > MAX_SUMMARY ? prompt.slice(0, MAX_SUMMARY - 1) + "…" : prompt;
         await recordCheckout();
-        if (summary) await this.putIntent(state, { who, session, checkout, summary, status: "working", updated: now });
-        // Always say something, so the agent knows the hook ran and that its
-        // request is already on the board, even when nobody else is on it.
-        const others = render(state, now, who, true);
-        return text(
-          others
-            ? `${others}Your own request has been announced on the board already; do not run tools/board claim for it.\n`
-            : "[intent-board] Your request has been announced on the team board; do not run tools/board claim for it.\n" +
-                "No teammate has anything on the board right now.\n",
-        );
+        if (summary) await this.putIntent(state, { who, session, checkout, source: "prompt", summary, status: "working", updated: now });
+        return text(reply(render(state, now, who, true), "prompt", summary));
       }
 
       if (event.hook_event_name === "Stop") {
@@ -357,6 +349,19 @@ function parseCommits(value) {
 
 const hasLocalWork = (checkout) => checkout.files.length > 0 || checkout.commits.length > 0;
 
+// Where an intent's text came from: the prompt a hook forwarded, or a claim
+// someone wrote by hand. (Intents stored before this was recorded have no
+// source; a claim is recognisable by its session name.)
+const sourceOf = (intent) => intent.source ?? (intent.session.startsWith("manual:") ? "claim" : "prompt");
+
+// What a hook or claim is answered with: the teammates' work, if any, and the
+// sender's own entry exactly as teammates will see it. There is always a
+// reply, so an agent can tell that the hook ran.
+function reply(others, source, summary) {
+  const own = summary ? `Your entry on the board, from this ${source}: ${summary}\n` : "";
+  return (others || "[intent-board] No teammate has anything on the board right now.\n") + own;
+}
+
 const intentKey = (who, session) => `e:${who}:${session}`;
 const checkoutKey = (who, checkout) => `c:${who}:${checkout}`;
 const manualSession = (checkout) => `manual:${checkout}`;
@@ -371,7 +376,7 @@ function groupsOf(state) {
     if (!groups.has(key)) {
       groups.set(key, { who: intent.who, checkout: intent.checkout, git: state.checkouts.get(key) ?? NO_GIT, intents: [] });
     }
-    groups.get(key).intents.push(intent);
+    groups.get(key).intents.push({ ...intent, source: sourceOf(intent) });
   }
   const rank = (i) => (i.status === "working" ? 0 : i.status === "idle" ? 1 : 2);
   for (const group of groups.values()) {
@@ -402,7 +407,7 @@ function render(state, now, who, forAgent) {
     if (git.files.length) local.push("uncommitted changes");
     if (git.commits.length) local.push(`${git.commits.length} commit${git.commits.length === 1 ? "" : "s"} not pushed`);
     const you = !forAgent && g.who === who ? " (you)" : "";
-    const detail = rest.map((i) => `    also ${label(i)}, ${age(now - i.updated)}: ${i.summary}`);
+    const detail = rest.map((i) => `    also ${label(i)}, ${age(now - i.updated)}, ${sourceOf(i)}: ${i.summary}`);
     if (git.files.length) detail.push(`    uncommitted files: ${git.files.join(", ")}`);
     if (git.commits.length) {
       detail.push("    commits not pushed:");
@@ -427,7 +432,7 @@ function render(state, now, who, forAgent) {
       }
     }
     const state = [label(first), ...local].join(", ");
-    return [`- ${g.who}${you} [${state}, ${age(now - first.updated)}]: ${first.summary}`, ...detail].join("\n");
+    return [`- ${g.who}${you} [${state}, ${age(now - first.updated)}] ${sourceOf(first)}: ${first.summary}`, ...detail].join("\n");
   });
 
   if (!forAgent) return out.join("\n") + "\n";

@@ -62,7 +62,7 @@ hook() { # hook <person> <event> <session> <prompt>
 }
 
 out=$(hook alice UserPromptSubmit s1 "add Google sign-in to the login page")
-check "an empty board still confirms the announcement" "$out" "Your request has been announced on the team board"
+check "an empty board still echoes the sender's entry" "$out" "Your entry on the board, from this prompt: add Google sign-in to the login page"
 check "an empty board says nobody else is on it" "$out" "No teammate has anything on the board"
 
 echo "// wip" >> "$work/alice/login.tsx"
@@ -70,8 +70,9 @@ echo "junk" > "$work/alice/scratch.tmp"
 out=$(hook bob UserPromptSubmit s2 "rewrite the login page with magic links")
 check "second person sees the first person's intent" "$out" "alice [working now"
 check "the intent text is shown" "$out" "add Google sign-in"
-check "the reply tells the agent not to claim again" "$out" "do not run tools/board claim"
-absent "a person does not see their own entry" "$out" "magic links"
+check "a line says it came from a prompt" "$out" "alice [working now, just now] prompt: add Google sign-in"
+check "the reply ends with the sender's own entry" "$out" "Your entry on the board, from this prompt: rewrite the login page with magic links"
+absent "a person is not listed among the teammates" "$out" "- bob"
 
 out=$(hook alice Stop s1 "")
 check "Stop prints nothing" "x${out}x" "xx"
@@ -166,7 +167,7 @@ hook alice Stop s5 "" > /dev/null
 # A claim made by hand during a turn is finished by that turn's end.
 (cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board claim "checking the popup by hand" > /dev/null)
 out=$(hook bob UserPromptSubmit s2 "and a logout button")
-check "a claim shows as working" "$out" "alice [working now, 1 commit not pushed, just now]: checking the popup by hand"
+check "a claim shows as working" "$out" "alice [working now, 1 commit not pushed, just now] claim: checking the popup by hand"
 hook alice Stop s5 "" > /dev/null
 out=$(hook bob UserPromptSubmit s2 "and a logout button")
 absent "the turn's end finishes the claim" "$out" "working now"
@@ -198,7 +199,7 @@ check "list shows both people" "$out" "bob [working now"
 check "list marks the caller" "$out" "alice (you)"
 
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board claim "pairing with bob on logout")
-check "claim confirms" "$out" "claimed."
+check "claim echoes the entry" "$out" "Your entry on the board, from this claim: pairing with bob on logout"
 
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board done)
 check "done releases entries" "$out" "released 4 entries"

@@ -93,11 +93,12 @@ shell script that calls `curl`, committed to the team's own repository.
 
 ```
 [intent-board] What your user's teammates' agents are doing right now:
-- alice [working now, uncommitted changes, 2m ago]: add Google sign-in to the login page
+- alice [working now, uncommitted changes, 2m ago] prompt: add Google sign-in to the login page
     uncommitted files: src/auth/session.ts, src/pages/login.tsx
     based on: origin/main 77aa001 Initial project
-- bob [working now, 2 commits not pushed, 1m ago]: add a total line under the table
-    also finished, 14m ago: move the score table to its own module
+- bob [working now, 2 commits not pushed, 1m ago] claim: Total line under the score table
+    also working now, 1m ago, prompt: ok now do the thing we discussed for the table
+    also finished, 14m ago, prompt: move the score table to its own module
     commits not pushed:
       9f8e7d6 Move score table to scores.ts
           Scores now live in src/db/scores.ts behind getScores() and
@@ -112,12 +113,16 @@ teammate is working on, or make a design decision that contradicts theirs, tell 
 which teammate and what overlaps before you start, and let them decide.
 Otherwise carry on as normal. Touching the same files as a teammate is fine; mention it to
 your user only if you think it matters.
-Your own request has been announced on the board already; do not run tools/board claim for it.
+Your entry on the board, from this prompt: add a logout button to the header
 ```
 
-When nobody else is on the board, the agent still gets a two-line note saying
-so and that its request was announced. That way it can tell the hook ran, and
-does not announce the same request a second time by hand.
+Each line says where its text came from: `prompt` is what a hook forwarded,
+`claim` is a description written with `tools/board claim`. A claim does not
+replace the prompt; both are shown.
+
+The note always ends with the sender's own entry, as teammates see it. When
+nobody else is on the board it says so and still shows that entry, so the
+agent can tell the hook ran and what was posted.
 
 The note is deliberately lax: it asks the agent to pause only for the same
 feature or a contradicting design, and it yields to whatever the user has
