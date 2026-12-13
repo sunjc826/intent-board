@@ -259,6 +259,13 @@ and by the board, and nothing is posted; it is never shortened silently.
 
 ## Dashboard
 
+![The dashboard showing four people's sessions in one room](docs/dashboard.png)
+
+*A room during a four-agent test: three people mid-task, one of them with a
+hand-written claim next to the prompt, and one whose finished commit is not
+pushed yet. The names, prompts and commit are from that test, replayed on a
+local board for the picture.*
+
 Open `/dashboard` on the board's URL, enter a room name and its token, and
 the page lists the room one row per person and checkout: their sessions
 (state, age, summary, session id), and that checkout's uncommitted files,

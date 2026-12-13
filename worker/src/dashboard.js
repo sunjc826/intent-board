@@ -181,7 +181,16 @@ const page = (nonce) => `<!doctype html>
       } else pending.textContent = "none";
       if (git.base && local) {
         const base = pending.appendChild(document.createElement("span"));
-        base.textContent = (git.branch ? "on " + git.branch + ", " : "detached HEAD, ") + "based on " + git.base;
+        // As in the text view: the local branch is named only when the
+        // upstream's name does not already say it.
+        if (git.base.endsWith("has no upstream branch")) {
+          base.textContent = "branch " + git.base;
+        } else {
+          const ref = git.base.split(" ")[0];
+          const upstream = ref.slice(ref.indexOf("/") + 1);
+          const on = !git.branch ? "detached HEAD, " : git.branch !== upstream ? "on branch " + git.branch + ", " : "";
+          base.textContent = on + "based on " + git.base;
+        }
         base.className = "base";
       }
 
