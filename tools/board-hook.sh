@@ -1,5 +1,5 @@
 #!/bin/sh
-# Hook for Codex and Claude Code (UserPromptSubmit and Stop).
+# Hook for Codex and Claude Code (UserPromptSubmit, Stop and SessionEnd).
 # Forwards the hook's JSON payload to the intent board and prints the board's
 # reply, which the harness adds to the agent's context.
 # It never blocks the prompt. If the board cannot be reached or refuses the
@@ -27,7 +27,7 @@ who=${BOARD_WHO:-$(git -C "$root" config user.name 2>/dev/null)}
 who=${who:-$(id -un)}
 
 # State of this checkout that teammates cannot see on the remote yet:
-# uncommitted files, commits that are not on the upstream tracking branch (hash,
+# uncommitted changes, commits that are not on the upstream tracking branch (hash,
 # subject and message body, separated by the ASCII record separator), the
 # files those commits change, and where that tracking branch was at the last
 # fetch (it may itself be behind the remote).
@@ -35,7 +35,12 @@ who=${who:-$(id -un)}
 # checkout however many sessions use it. It is a checksum of the path; the
 # path itself is not sent.
 checkout=$(printf '%s' "$root" | cksum | cut -d' ' -f1)
-files=$(git -C "$root" status --porcelain 2>/dev/null | cut -c4- | head -n 40 | tr -d '\r"')
+# Only changes to files git already tracks count as uncommitted work. Files
+# git does not track are sent separately, for information: a stray temporary
+# file cannot be told apart from a new source file, so it must not count.
+files=$(git -C "$root" status --porcelain --untracked-files=no 2>/dev/null | cut -c4- | head -n 40 | tr -d '\r"')
+untracked=$(git -C "$root" status --porcelain 2>/dev/null | sed -n 's/^?? //p' | head -n 10 | tr -d '\r"')
+branch=$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null)
 upstream=$(git -C "$root" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)
 if [ -n "$upstream" ]; then
   commits=$(git -C "$root" log --format='%x1e%h %s%n%b' -n 20 "$upstream..HEAD" 2>/dev/null | head -c 20000)
@@ -55,6 +60,8 @@ reply=$(curl --silent --show-error --max-time 5 \
   --form 'body=<-' \
   --form-string "checkout=$checkout" \
   --form-string "files=$files" \
+  --form-string "untracked=$untracked" \
+  --form-string "branch=$branch" \
   --form-string "commits=$commits" \
   --form-string "commit_files=$commit_files" \
   --form-string "base=$base" \

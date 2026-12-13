@@ -140,7 +140,8 @@ const page = (nonce) => `<!doctype html>
         const block = sessions.appendChild(document.createElement("div"));
         block.className = "intent";
         const kind = i.status === "working" ? "working" : local ? "dirty" : "done";
-        const label = { working: "Working now", dirty: "Finished, not pushed", done: "Finished" }[kind];
+        const label = i.status === "ended" ? "Session ended, not pushed"
+          : { working: "Working now", dirty: "Finished, not pushed", done: "Finished" }[kind];
         const state = block.appendChild(document.createElement("span"));
         state.className = "state " + kind;
         state.textContent = label;
@@ -157,6 +158,9 @@ const page = (nonce) => `<!doctype html>
       const files = cell(row, "", "files");
       if (git.files.length) for (const f of git.files) files.appendChild(document.createElement("div")).textContent = f;
       else files.textContent = "none";
+      if ((git.untracked || []).length) {
+        files.appendChild(document.createElement("span")).textContent = "untracked: " + git.untracked.join(", ");
+      }
 
       const pending = cell(row, "", "files");
       if (git.commits.length) {
@@ -174,7 +178,7 @@ const page = (nonce) => `<!doctype html>
       } else pending.textContent = "none";
       if (git.base && local) {
         const base = pending.appendChild(document.createElement("span"));
-        base.textContent = "based on " + git.base;
+        base.textContent = (git.branch ? "on " + git.branch + ", " : "detached HEAD, ") + "based on " + git.base;
         base.className = "base";
       }
 

@@ -21,6 +21,17 @@
           }
         ]
       }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/tools/board-hook.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

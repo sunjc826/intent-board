@@ -40,6 +40,7 @@ git init -q --bare -b main "$work/origin.git"
 mkdir -p "$work/seed/tools"
 cp "$here/tools/board-hook.sh" "$here/tools/board" "$work/seed/tools/"
 echo .board.env > "$work/seed/.gitignore"
+echo "// login page" > "$work/seed/login.tsx"
 git -C "$work/seed" init -q -b main
 git -C "$work/seed" add -A
 git -C "$work/seed" -c user.name=seed -c user.email=seed@example.invalid commit -q -m "initial project"
@@ -63,7 +64,8 @@ hook() { # hook <person> <event> <session> <prompt>
 out=$(hook alice UserPromptSubmit s1 "add Google sign-in to the login page")
 check "first person sees an empty board" "x${out}x" "xx"
 
-echo "// wip" > "$work/alice/login.tsx"
+echo "// wip" >> "$work/alice/login.tsx"
+echo "junk" > "$work/alice/scratch.tmp"
 out=$(hook bob UserPromptSubmit s2 "rewrite the login page with magic links")
 check "second person sees the first person's intent" "$out" "alice [working now"
 check "the intent text is shown" "$out" "add Google sign-in"
@@ -75,9 +77,21 @@ check "Stop prints nothing" "x${out}x" "xx"
 out=$(hook bob UserPromptSubmit s2 "also add a logout button")
 check "finished work shows uncommitted changes" "$out" "alice [finished, uncommitted changes"
 check "uncommitted file is listed" "$out" "uncommitted files: login.tsx"
-check "the upstream position is shown" "$out" "based on: origin/main"
+check "an untracked file is listed apart" "$out" "untracked files (may be temporary): scratch.tmp"
+absent "an untracked file is not an uncommitted file" "$out" "uncommitted files: login.tsx, scratch.tmp"
+check "the upstream position is shown" "$out" "    based on: origin/main"
+absent "a branch named like its upstream is not named again" "$out" "on branch main"
 check "the upstream commit is named" "$out" "initial project"
 absent "nothing is reported as unpushed yet" "$out" "not pushed"
+
+# An untracked file alone is not work: no label, and nothing to keep the entry for.
+git -C "$work/alice" stash -q
+hook alice Stop s1 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "only an untracked file: not uncommitted changes" "$out" "alice [finished, just now]"
+check "only an untracked file: still listed" "$out" "untracked files (may be temporary): scratch.tmp"
+git -C "$work/alice" stash pop -q
+rm "$work/alice/scratch.tmp"
 
 # alice commits without pushing: the file list alone would now look clean.
 git -C "$work/alice" add login.tsx
@@ -100,14 +114,31 @@ out=$(hook bob UserPromptSubmit s2 "and a logout button")
 check "pushed work is reported as finished only" "$out" "alice [finished, just now]"
 absent "pushed work lists no commits" "$out" "not pushed"
 
+# When a session ends with nothing left to push, its entry goes at once.
+out=$(hook alice SessionEnd s1 "")
+check "SessionEnd prints nothing" "x${out}x" "xx"
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "an ended session with nothing unpushed is removed" "$(printf '%s\n' "$out" | grep -c '^- alice' || true)" "0"
+
 # A branch with no upstream reports the commits that are on no remote.
+hook alice UserPromptSubmit s1 "try a popup flow" > /dev/null
 git -C "$work/alice" checkout -q -b feature
 echo "// more" >> "$work/alice/login.tsx"
 git -C "$work/alice" commit -q -am "Try a popup flow"
 hook alice Stop s1 "" > /dev/null
 out=$(hook bob UserPromptSubmit s2 "and a logout button")
 check "a branch without upstream reports its commits" "$out" "Try a popup flow"
-check "a branch without upstream says so" "$out" "feature has no upstream branch"
+check "a branch without upstream says so" "$out" "    branch feature has no upstream branch"
+
+# A local branch whose name differs from its upstream's is named.
+git -C "$work/alice" checkout -q -b hotfix origin/main
+echo "// fix" >> "$work/alice/login.tsx"
+git -C "$work/alice" commit -q -am "Hotfix the login title"
+hook alice Stop s1 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "a differently named local branch is shown" "$out" "    on branch hotfix, based on: origin/main"
+git -C "$work/alice" checkout -q feature
+hook alice Stop s1 "" > /dev/null
 
 # Two sessions in one checkout share one git state, whichever reported last.
 hook alice UserPromptSubmit s5 "a second session in the same checkout" > /dev/null
@@ -121,6 +152,14 @@ hook alice Stop s5 "" > /dev/null
 out=$(hook bob UserPromptSubmit s2 "and a logout button")
 check "a rewritten commit replaces the old one for every session" "$out" "Popup flow, reworked"
 absent "no session still shows the commit that no longer exists" "$out" "Try a popup flow"
+
+# When a session ends with work still unpushed, the work stays on the board.
+hook alice SessionEnd s5 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "an ended session's unpushed work is kept" "$out" "Popup flow, reworked"
+check "the ended session is marked" "$out" "also session ended"
+hook alice UserPromptSubmit s5 "back again" > /dev/null
+hook alice Stop s5 "" > /dev/null
 
 # A claim made by hand during a turn is finished by that turn's end.
 (cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board claim "checking the popup by hand" > /dev/null)

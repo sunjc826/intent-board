@@ -170,7 +170,12 @@ discards the rest.
 
 The state of your checkout, read with git:
 
-- the names of files with uncommitted changes (up to 40);
+- the names of tracked files with uncommitted changes (up to 40);
+- the names of files git does not track (up to 10). These are shown for
+  information only: a stray temporary file cannot be told apart from a new
+  source file, so untracked files never count as uncommitted work and never
+  keep an entry on the board;
+- the name of the local branch;
 - the commits on your branch that are not on its upstream tracking branch
   (up to 20): short hash, subject line and message body, and the names of
   the files they change. The board keeps the first 600 characters of each
@@ -204,10 +209,18 @@ commit made by hand after a turn has ended shows up at that person's next
 prompt.
 
 A turn's end marks that session's intent finished, along with a claim made
-by hand from the same checkout. Intents expire by themselves: 45 minutes for
-work in progress with no new prompt, 10 minutes once finished. The newest
-intent of a checkout is kept for as long as that checkout has uncommitted
-files or unpushed commits, up to 4 hours after its state was last reported.
+by hand from the same checkout. A session's end removes its intent at once.
+Intents also expire by themselves: 45 minutes for work in progress with no
+new prompt, 10 minutes once finished.
+
+The exception is work teammates cannot see yet. While a checkout has
+uncommitted changes to tracked files or unpushed commits, its newest intent
+is kept, even after the session has ended, for up to 4 hours after the
+checkout's state was last reported.
+
+The local branch is named in a block only when its name differs from its
+upstream's (`on branch hotfix, based on: origin/main ...`), or when it has
+no upstream.
 
 ## API
 
@@ -220,7 +233,7 @@ room that does not exist answers a room token exactly like a wrong token does.
 |---|---|
 | `GET /r/<room>/intents` | Everyone's entries. With `Accept: application/json`, the same grouped by person and checkout, as JSON. |
 | `GET /dashboard` | The dashboard page. Needs no token; holds no data. |
-| `POST /r/<room>/hook` | Multipart form. `body`: a `UserPromptSubmit` or `Stop` hook payload. Optional: `checkout` (an opaque id for the working copy), `files` and `commit_files` (one per line), `commits` (records separated by the ASCII record separator, each "hash subject" then the body), and `base`. Header: `X-Board-Who`. Replies with the other people's entries. |
+| `POST /r/<room>/hook` | Multipart form. `body`: a `UserPromptSubmit`, `Stop` or `SessionEnd` hook payload. Optional: `checkout` (an opaque id for the working copy), `branch`, `files`, `untracked` and `commit_files` (one per line), `commits` (records separated by the ASCII record separator, each "hash subject" then the body), and `base`. Header: `X-Board-Who`. Replies with the other people's entries. |
 | `POST /r/<room>/claim` | Same form, with `body` holding a description of at most 400 characters. |
 | `DELETE /r/<room>/intents` | Remove the entries of `X-Board-Who`. |
 | `PUT /r/<room>` | Admin. Create the room, or rotate its token if it exists. Replies with the new token. |

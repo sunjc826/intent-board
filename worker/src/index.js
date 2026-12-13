@@ -18,6 +18,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_SUMMARY = 400;
 const MAX_FILES = 40;
 const MAX_ENTRIES = 60;
+const MAX_UNTRACKED = 10;
 const MAX_COMMITS = 20;
 const MAX_COMMIT_BODY = 600; // characters of one commit's message body that are kept
 const AGENT_COMMIT_BODIES = 5; // an agent is shown the bodies of this many newest commits per entry
@@ -175,6 +176,16 @@ export class Room extends DurableObject {
         return text(""); // Stop hooks must not print plain text
       }
 
+      if (event.hook_event_name === "SessionEnd") {
+        await recordCheckout();
+        // The session is gone. Its intent is marked ended, which removes it
+        // at once unless it is the one describing work still not pushed.
+        const key = intentKey(who, session);
+        const intent = state.intents.get(key);
+        if (intent) await this.put(state.intents, key, { ...intent, status: "ended", updated: now });
+        return text("");
+      }
+
       return text("");
     }
 
@@ -229,7 +240,7 @@ export class Room extends DurableObject {
       const ckey = checkoutKey(intent.who, intent.checkout);
       const checkout = checkouts.get(ckey);
       const describesLocalWork = newest.get(ckey) === intent && checkout && hasLocalWork(checkout);
-      const ttl = intent.status === "working" ? WORKING_TTL : IDLE_TTL;
+      const ttl = intent.status === "working" ? WORKING_TTL : intent.status === "ended" ? 0 : IDLE_TTL;
       if (now - intent.updated > ttl && !describesLocalWork) {
         expired.push(key);
         intents.delete(key);
@@ -282,7 +293,7 @@ async function readInput(request) {
     return {
       body: (await request.text()).slice(0, MAX_BODY),
       checkout: "default",
-      git: { files: lines(files, MAX_FILES, 200), commits: [], commitFiles: [], base: "" },
+      git: { files: lines(files, MAX_FILES, 200), untracked: [], branch: "", commits: [], commitFiles: [], base: "" },
     };
   }
   let form;
@@ -298,8 +309,12 @@ async function readInput(request) {
     // was sent has none, and is treated as having a single checkout.
     checkout: clean(field("checkout"), 40).replace(/[^A-Za-z0-9_-]/g, "") || "default",
     git: {
-      // Files with uncommitted changes.
+      // Tracked files with uncommitted changes.
       files: lines(field("files"), MAX_FILES, 200),
+      // Files git does not track. Shown for information; they never count as work.
+      untracked: lines(field("untracked"), MAX_UNTRACKED, 200),
+      // The local branch, empty when HEAD is detached.
+      branch: clean(field("branch"), 120),
       // Commits that are not on the upstream tracking branch, newest first.
       commits: parseCommits(field("commits")),
       // Files those commits change.
@@ -337,7 +352,7 @@ const hasLocalWork = (checkout) => checkout.files.length > 0 || checkout.commits
 const intentKey = (who, session) => `e:${who}:${session}`;
 const checkoutKey = (who, checkout) => `c:${who}:${checkout}`;
 const manualSession = (checkout) => `manual:${checkout}`;
-const NO_GIT = { files: [], commits: [], commitFiles: [], base: "", updated: 0 };
+const NO_GIT = { files: [], untracked: [], branch: "", commits: [], commitFiles: [], base: "", updated: 0 };
 
 // One group per person and checkout: that checkout's git state, and the
 // intents of the sessions using it (working ones first, then newest first).
@@ -350,7 +365,7 @@ function groupsOf(state) {
     }
     groups.get(key).intents.push(intent);
   }
-  const rank = (i) => (i.status === "working" ? 0 : 1);
+  const rank = (i) => (i.status === "working" ? 0 : i.status === "idle" ? 1 : 2);
   for (const group of groups.values()) {
     group.intents.sort((a, b) => rank(a) - rank(b) || b.updated - a.updated);
     group.updated = Math.max(group.git.updated, ...group.intents.map((i) => i.updated));
@@ -370,7 +385,7 @@ function age(ms) {
 function render(state, now, who, forAgent) {
   const groups = groupsOf(state).filter((g) => !forAgent || g.who !== who);
   if (!groups.length) return "";
-  const label = (intent) => (intent.status === "working" ? "working now" : "finished");
+  const label = (intent) => ({ working: "working now", idle: "finished", ended: "session ended" })[intent.status];
 
   const out = groups.map((g) => {
     const { git } = g;
@@ -392,7 +407,17 @@ function render(state, now, who, forAgent) {
       });
       if (git.commitFiles.length) detail.push(`    files in those commits: ${git.commitFiles.join(", ")}`);
     }
-    if (git.base && hasLocalWork(git)) detail.push(`    based on: ${git.base}`);
+    if (git.untracked?.length) detail.push(`    untracked files (may be temporary): ${git.untracked.join(", ")}`);
+    if (hasLocalWork(git)) {
+      // The local branch is named only when the upstream's name does not already say it.
+      if (!git.base || git.base.endsWith("has no upstream branch")) {
+        detail.push(`    ${git.base ? `branch ${git.base}` : "detached HEAD"}`);
+      } else {
+        const upstream = git.base.split(" ")[0].replace(/^[^/]+\//, "");
+        const on = !git.branch ? "detached HEAD, " : git.branch !== upstream ? `on branch ${git.branch}, ` : "";
+        detail.push(`    ${on}based on: ${git.base}`);
+      }
+    }
     const state = [label(first), ...local].join(", ");
     return [`- ${g.who}${you} [${state}, ${age(now - first.updated)}]: ${first.summary}`, ...detail].join("\n");
   });
