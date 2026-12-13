@@ -11,8 +11,9 @@ tells each agent what the others are doing *before* it starts:
    person's current intent.
 2. The board replies with what everyone else's agent is working on, and the
    harness adds that reply to the agent's context.
-3. If the new request overlaps with someone else's work, the agent stops and
-   tells its user. Otherwise it carries on.
+3. If the new request clashes with someone else's work, the agent stops and
+   tells its user. Otherwise it carries on. What counts as a clash is the
+   team's to define.
 4. When the agent finishes a turn, the entry is marked finished and lists the
    files that still have uncommitted changes.
 
@@ -27,9 +28,20 @@ shell script that calls `curl`, committed to the team's own repository.
     files: src/auth/session.ts, src/pages/login.tsx
 - bob [finished, changes not committed yet, 14m ago]: move the score table to its own module
     files: src/db/schema.ts
-Before you edit anything, compare the request you just received with the list above.
-...
+This is information for coordinating with them. If your user or this repository's
+instructions say how to handle overlapping work, follow those; they take priority over
+the defaults below.
+By default: if the request you just received would build or change the same feature or
+behaviour a teammate is working on, or would make a design decision that contradicts
+theirs, do not start; tell your user which teammate and what overlaps, and let them decide.
+For lesser overlap, such as editing a file a teammate also has changes in, use your
+judgement about whether to proceed, and tell your user if they would want to know.
+If nothing overlaps, carry on and do not mention this list.
 ```
+
+The board's defaults are deliberately loose. A team sets its own rules in the
+policy section of `samples/AGENTS.snippet.md`, which the board's text tells
+the agent to put first.
 
 ## Deploy the board (one person, once)
 
