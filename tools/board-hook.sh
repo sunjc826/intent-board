@@ -8,10 +8,22 @@
 # from looking like "nobody else is working".
 # A checkout with no .board.env has not joined a board; the hook stays silent.
 
-root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+# This copy is installed in one repository and works only there. It reads
+# its settings and the git state it reports from the repository that contains
+# this file, and refuses to run when called from anywhere else, so it can
+# never report on another folder of this machine. Settings come from that
+# repository's .board.env alone, not from the environment.
+self=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)
+root=$(git -C "${self:-/nonexistent}" rev-parse --show-toplevel 2>/dev/null)
+here=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$root" ] || [ "$root" != "$here" ]; then
+  echo "intent-board: this copy belongs to ${root:-no repository} and only runs from inside it" >&2
+  exit 1
+fi
+unset BOARD_URL BOARD_TOKEN BOARD_ROOM BOARD_WHO
 [ -f "$root/.board.env" ] && . "$root/.board.env"
 [ -n "$BOARD_URL" ] && [ -n "$BOARD_TOKEN" ] && [ -n "$BOARD_ROOM" ] || exit 0
-who=${BOARD_WHO:-$(git config user.name 2>/dev/null)}
+who=${BOARD_WHO:-$(git -C "$root" config user.name 2>/dev/null)}
 who=${who:-$(id -un)}
 
 # State of this checkout that teammates cannot see on the remote yet:

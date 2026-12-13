@@ -129,6 +129,15 @@ hook payloads (`test/simulate.sh`). The hook wiring has not yet been confirmed
 inside a live Codex or Claude Code session; send one prompt and run
 `tools/board list` to check that your entry appears.
 
+`tools/board` and `tools/board-hook.sh` are tied to the repository they are
+copied into. Each reads its settings and the git state it reports from the
+repository that contains the file, and refuses to run when called from any
+other directory, through a link, or from a copy placed outside a repository.
+Settings are read from that repository's `.board.env` only; `BOARD_*`
+variables in the environment are ignored. A copy can therefore never report
+on another folder of the machine. (`tools/board-admin` is not tied to a
+repository; it reports nothing about the machine.)
+
 ## Use it by hand
 
 ```bash

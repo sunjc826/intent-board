@@ -141,6 +141,27 @@ check "claim confirms" "$out" "claimed."
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board done)
 check "done releases entries" "$out" "released 3 entries"
 
+# A copy of the scripts only works from inside the repository it is installed in.
+before=$(cd "$work/bob" && NO_PROXY=127.0.0.1 tools/board list)
+out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 "$work/bob/tools/board" claim "from the wrong repo" 2>&1 && echo "exit=0" || echo "exit=$?")
+check "the CLI refuses to run from another repository" "$out" "only runs from inside it"
+out=$(cd "$work/alice" && printf '{"hook_event_name":"UserPromptSubmit","session_id":"x","prompt":"from the wrong repo"}' \
+  | NO_PROXY=127.0.0.1 sh "$work/bob/tools/board-hook.sh" 2>&1 && echo "exit=0" || echo "exit=$?")
+check "the hook refuses to run from another repository" "$out" "only runs from inside it"
+out=$(cd "$work" && NO_PROXY=127.0.0.1 "$work/bob/tools/board" list 2>&1 && echo "exit=0" || echo "exit=$?")
+check "the CLI refuses to run from outside any repository" "$out" "exit=1"
+ln -s "$work/bob/tools/board" "$work/board-link"
+out=$(cd "$work/bob" && NO_PROXY=127.0.0.1 "$work/board-link" list 2>&1 && echo "exit=0" || echo "exit=$?")
+check "a copy linked from elsewhere refuses to run" "$out" "only runs from inside it"
+after=$(cd "$work/bob" && NO_PROXY=127.0.0.1 tools/board list)
+check "refused calls post nothing" "x${before}x" "x${after}x"
+absent "nothing from the wrong repository reached the board" "$after" "from the wrong repo"
+mkdir -p "$work/bob/src/deep"
+out=$(cd "$work/bob/src/deep" && NO_PROXY=127.0.0.1 ../../tools/board list)
+check "the CLI works from a subdirectory of its repository" "$out" "bob"
+out=$(cd "$work/bob" && BOARD_ROOM=elsewhere BOARD_URL=http://127.0.0.1:1 NO_PROXY=127.0.0.1 tools/board list)
+check "settings in the environment are ignored" "$out" "bob"
+
 check "wrong token is refused" "$(status wrong-token-000 "/r/$room/intents")" "401"
 check "another room's token is refused" "$(status "$other" "/r/$room/intents")" "401"
 check "a room that does not exist looks the same" "$(status "$token" "/r/$room-nope/intents")" "401"
