@@ -131,8 +131,9 @@ export class Room extends DurableObject {
       try {
         event = JSON.parse(await request.text());
       } catch {
-        return text("", 200); // never break an agent over a malformed payload
+        event = null;
       }
+      if (!event || typeof event !== "object") return text("malformed hook payload\n", 400);
       const session = clean(event.session_id, 64) || "default";
       const key = entryKey(who, session);
 

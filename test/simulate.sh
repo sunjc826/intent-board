@@ -99,9 +99,30 @@ check "admin deletes a room" "$(admin delete "$room")" "deleted room $room"
 check "a deleted room refuses its token" "$(status "$new" "/r/$room/intents")" "401"
 admin delete "$room-other" > /dev/null
 
-# Board unreachable: the hook must stay silent and succeed.
+# Failures must be visible on stderr, exit 1, and put nothing on stdout.
+bad=$(cd "$work/bob" && printf 'not json' | NO_PROXY=127.0.0.1 sh tools/board-hook.sh 2>&1 >/dev/null && echo "exit=0" || echo "exit=$?")
+check "a deleted room is reported to the user" "$bad" "refused the request (HTTP 401: unauthorized)"
+check "a refused request exits 1" "$bad" "exit=1"
+out=$(hook bob UserPromptSubmit s2 "anything" 2>/dev/null || true)
+check "a refused request prints nothing for the agent" "x${out}x" "xx"
+
+fresh=$(admin create "$room-fresh" | sed -n 's/^token: //p')
+code=$(printf 'not json' | curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -X POST \
+  -H "Authorization: Bearer $fresh" -H 'X-Board-Who: bob' --data-binary @- "$url/r/$room-fresh/hook")
+check "a malformed payload gets 400" "$code" "400"
+code=$(printf 'null' | curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -X POST \
+  -H "Authorization: Bearer $fresh" -H 'X-Board-Who: bob' --data-binary @- "$url/r/$room-fresh/hook")
+check "a null payload gets 400" "$code" "400"
+admin delete "$room-fresh" > /dev/null
+
 sed -i.bak 's/8799/8798/' "$work/bob/.board.env"
-out=$(hook bob UserPromptSubmit s2 "anything"; echo "exit=$?")
-check "unreachable board does not break the hook" "$out" "exit=0"
+bad=$(hook bob UserPromptSubmit s2 "anything" 2>&1 >/dev/null && echo "exit=0" || echo "exit=$?")
+check "an unreachable board is reported to the user" "$bad" "could not reach the board"
+check "an unreachable board exits 1" "$bad" "exit=1"
+
+rm "$work/bob/.board.env"
+out=$(hook bob UserPromptSubmit s2 "anything" 2>&1 && echo "exit=0" || echo "exit=$?")
+check "a checkout that has not joined stays silent" "$out" "exit=0"
+absent "a checkout that has not joined prints no warning" "$out" "intent-board"
 
 exit $fail

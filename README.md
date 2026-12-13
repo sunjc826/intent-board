@@ -101,6 +101,12 @@ in the URL, the room and the room token. That is all; the next prompt is announc
   access from the agent's shell (in Codex:
   `[sandbox_workspace_write] network_access = true`).
 
+If the board cannot be reached or refuses a request (for example after a
+token rotation), the hook does not block the prompt. It prints one line on
+stderr and exits 1, which the harness shows to the user as a hook error, so a
+broken connection is not mistaken for an empty board. A checkout without a
+`.board.env` has not joined and the hook does nothing there.
+
 Status: the hook script and the server are tested end to end with simulated
 hook payloads (`test/simulate.sh`). The hook wiring has not yet been confirmed
 inside a live Codex or Claude Code session; send one prompt and run
