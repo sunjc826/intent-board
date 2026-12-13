@@ -12,8 +12,8 @@ import { DurableObject } from "cloudflare:workers";
 import { dashboardResponse } from "./dashboard.js";
 
 const WORKING_TTL = 45 * 60_000; // a "working" entry with no update for this long is dropped
-const IDLE_DIRTY_TTL = 4 * 60 * 60_000; // finished, but has uncommitted files or unpushed commits
-const IDLE_CLEAN_TTL = 10 * 60_000; // finished, and everything is pushed
+const IDLE_TTL = 10 * 60_000; // a finished intent, unless it is the one describing unpushed work
+const CHECKOUT_TTL = 4 * 60 * 60_000; // a checkout's git state that nobody has refreshed
 const MAX_BODY = 64 * 1024;
 const MAX_SUMMARY = 400;
 const MAX_FILES = 40;
@@ -103,30 +103,33 @@ export class Room extends DurableObject {
 
     const who = clean(request.headers.get("x-board-who"), 40);
     const now = Date.now();
-    const entries = await this.load(now);
+    const state = await this.load(now);
 
     if (action === "intents" && request.method === "GET") {
       if ((request.headers.get("accept") || "").includes("application/json")) {
-        const list = [...entries.values()]
-          .map((e) => ({ ...e, commits: commitsOf(e), commitFiles: commitFilesOf(e) }))
-          .sort((a, b) => b.updated - a.updated);
-        return Response.json({ room, now, entries: list }, { headers: { "cache-control": "no-store" } });
+        return Response.json({ room, now, groups: groupsOf(state) }, { headers: { "cache-control": "no-store" } });
       }
-      return text(render(entries, now, who, false) || "The board is empty.\n");
+      return text(render(state, now, who, false) || "The board is empty.\n");
     }
 
     if (!who) return text("missing X-Board-Who header\n", 400);
 
     if (action === "intents" && request.method === "DELETE") {
-      const mine = [...entries.keys()].filter((k) => entries.get(k).who === who);
-      await this.ctx.storage.delete(mine);
-      return text(`released ${mine.length} entr${mine.length === 1 ? "y" : "ies"}\n`);
+      const mine = (map) => [...map.keys()].filter((k) => map.get(k).who === who);
+      const intents = mine(state.intents);
+      await this.ctx.storage.delete([...intents, ...mine(state.checkouts)]);
+      return text(`released ${intents.length} entr${intents.length === 1 ? "y" : "ies"}\n`);
     }
 
     if (request.method !== "POST") return text("method not allowed\n", 405);
     const input = await readInput(request);
     if (!input) return text("malformed request body\n", 400);
-    const git = input.git;
+    const checkout = input.checkout;
+
+    // Whatever else this request is, it carries the current state of the
+    // sender's checkout. That state replaces the previous one, so every
+    // intent from the same checkout is shown against the same, latest state.
+    const recordCheckout = () => this.put(state.checkouts, checkoutKey(who, checkout), { who, checkout, ...input.git, updated: now });
 
     if (action === "claim") {
       const summary = clean(input.body, MAX_BODY);
@@ -135,10 +138,9 @@ export class Room extends DurableObject {
       if (summary.length > MAX_SUMMARY) {
         return text(`summary is ${summary.length} characters; the limit is ${MAX_SUMMARY}\n`, 400);
       }
-      const session = clean(request.headers.get("x-board-session"), 64) || "manual";
-      await this.save(entries, { who, session, summary, ...git, status: "working", updated: now });
-      const others = render(entries, now, who, true);
-      return text(`claimed.\n${others}`);
+      await recordCheckout();
+      await this.putIntent(state, { who, session: manualSession(checkout), checkout, summary, status: "working", updated: now });
+      return text(`claimed.\n${render(state, now, who, true)}`);
     }
 
     if (action === "hook") {
@@ -150,22 +152,25 @@ export class Room extends DurableObject {
       }
       if (!event || typeof event !== "object") return text("malformed hook payload\n", 400);
       const session = clean(event.session_id, 64) || "default";
-      const key = entryKey(who, session);
 
       if (event.hook_event_name === "UserPromptSubmit") {
         // A prompt is not written for the board, so it is cut, and marked as cut.
         const prompt = clean(event.prompt, MAX_BODY);
         const summary = prompt.length > MAX_SUMMARY ? prompt.slice(0, MAX_SUMMARY - 1) + "…" : prompt;
-        if (summary) {
-          await this.save(entries, { who, session, summary, ...git, status: "working", updated: now });
-        }
-        return text(render(entries, now, who, true));
+        await recordCheckout();
+        if (summary) await this.putIntent(state, { who, session, checkout, summary, status: "working", updated: now });
+        return text(render(state, now, who, true));
       }
 
       if (event.hook_event_name === "Stop") {
-        const entry = entries.get(key);
-        if (entry) {
-          await this.save(entries, { ...entry, ...git, status: "idle", updated: now });
+        await recordCheckout();
+        // The turn is over: this session's intent is finished, and so is a
+        // claim made by hand from the same checkout during the turn.
+        for (const key of [intentKey(who, session), intentKey(who, manualSession(checkout))]) {
+          const intent = state.intents.get(key);
+          if (intent && intent.status === "working") {
+            await this.put(state.intents, key, { ...intent, status: "idle", updated: now });
+          }
         }
         return text(""); // Stop hooks must not print plain text
       }
@@ -192,30 +197,70 @@ export class Room extends DurableObject {
     return text("method not allowed\n", 405);
   }
 
-  // Read every entry, dropping the ones that have expired.
+  // The room holds two kinds of record.
+  //   intent   e:<who>:<session>   what one session is doing: summary, status
+  //   checkout c:<who>:<checkout>  the git state of one working copy
+  // Several sessions can share a checkout, and a checkout has only one state,
+  // so that state is stored once and not copied into each intent.
   async load(now) {
-    const stored = await this.ctx.storage.list({ prefix: "e:" });
-    const entries = new Map();
+    const stored = await this.ctx.storage.list();
+    const intents = new Map();
+    const checkouts = new Map();
     const expired = [];
-    for (const [key, entry] of stored) {
-      const ttl = entry.status === "working" ? WORKING_TTL : hasLocalWork(entry) ? IDLE_DIRTY_TTL : IDLE_CLEAN_TTL;
-      if (now - entry.updated > ttl) expired.push(key);
-      else entries.set(key, entry);
+    for (const [key, value] of stored) {
+      if (key.startsWith("c:")) {
+        if (now - value.updated > CHECKOUT_TTL) expired.push(key);
+        else checkouts.set(key, value);
+      } else if (key.startsWith("e:")) {
+        // Entries written before checkouts were stored separately are dropped.
+        if ("files" in value || !value.checkout) expired.push(key);
+        else intents.set(key, value);
+      }
+    }
+
+    // The newest intent of each checkout stays for as long as that checkout
+    // has work that is not on the remote, so the work keeps its description.
+    const newest = new Map();
+    for (const intent of intents.values()) {
+      const key = checkoutKey(intent.who, intent.checkout);
+      if (!newest.has(key) || intent.updated > newest.get(key).updated) newest.set(key, intent);
+    }
+    for (const [key, intent] of intents) {
+      const ckey = checkoutKey(intent.who, intent.checkout);
+      const checkout = checkouts.get(ckey);
+      const describesLocalWork = newest.get(ckey) === intent && checkout && hasLocalWork(checkout);
+      const ttl = intent.status === "working" ? WORKING_TTL : IDLE_TTL;
+      if (now - intent.updated > ttl && !describesLocalWork) {
+        expired.push(key);
+        intents.delete(key);
+      }
+    }
+    // A checkout nobody has an intent for any more has nothing to say.
+    const live = new Set([...intents.values()].map((i) => checkoutKey(i.who, i.checkout)));
+    for (const key of checkouts.keys()) {
+      if (!live.has(key)) {
+        expired.push(key);
+        checkouts.delete(key);
+      }
     }
     if (expired.length) await this.ctx.storage.delete(expired);
-    return entries;
+    return { intents, checkouts };
   }
 
-  async save(entries, entry) {
-    const key = entryKey(entry.who, entry.session);
-    if (!entries.has(key) && entries.size >= MAX_ENTRIES) {
-      // Full: evict the entry that has gone longest without an update.
-      const oldest = [...entries].sort((a, b) => a[1].updated - b[1].updated)[0][0];
-      entries.delete(oldest);
+  async put(map, key, value) {
+    map.set(key, value);
+    await this.ctx.storage.put(key, value);
+  }
+
+  async putIntent(state, intent) {
+    const key = intentKey(intent.who, intent.session);
+    if (!state.intents.has(key) && state.intents.size >= MAX_ENTRIES) {
+      // Full: evict the intent that has gone longest without an update.
+      const oldest = [...state.intents].sort((a, b) => a[1].updated - b[1].updated)[0][0];
+      state.intents.delete(oldest);
       await this.ctx.storage.delete(oldest);
     }
-    entries.set(key, entry);
-    await this.ctx.storage.put(key, entry);
+    await this.put(state.intents, key, intent);
   }
 }
 
@@ -236,6 +281,7 @@ async function readInput(request) {
     const files = (request.headers.get("x-board-files") || "").split(",").join("\n");
     return {
       body: (await request.text()).slice(0, MAX_BODY),
+      checkout: "default",
       git: { files: lines(files, MAX_FILES, 200), commits: [], commitFiles: [], base: "" },
     };
   }
@@ -248,6 +294,9 @@ async function readInput(request) {
   const field = (name) => (typeof form.get(name) === "string" ? form.get(name) : "");
   return {
     body: field("body").slice(0, MAX_BODY),
+    // An opaque id for the sender's working copy. A client from before this
+    // was sent has none, and is treated as having a single checkout.
+    checkout: clean(field("checkout"), 40).replace(/[^A-Za-z0-9_-]/g, "") || "default",
     git: {
       // Files with uncommitted changes.
       files: lines(field("files"), MAX_FILES, 200),
@@ -283,12 +332,31 @@ function parseCommits(value) {
     .slice(0, MAX_COMMITS);
 }
 
-// Entries stored by earlier versions have no commits, or commits as plain strings.
-const commitsOf = (e) => (e.commits ?? []).map((c) => (typeof c === "string" ? { title: c, body: "" } : c));
-const commitFilesOf = (e) => e.commitFiles ?? [];
-const hasLocalWork = (e) => e.files.length > 0 || commitsOf(e).length > 0;
+const hasLocalWork = (checkout) => checkout.files.length > 0 || checkout.commits.length > 0;
 
-const entryKey = (who, session) => `e:${who}:${session}`;
+const intentKey = (who, session) => `e:${who}:${session}`;
+const checkoutKey = (who, checkout) => `c:${who}:${checkout}`;
+const manualSession = (checkout) => `manual:${checkout}`;
+const NO_GIT = { files: [], commits: [], commitFiles: [], base: "", updated: 0 };
+
+// One group per person and checkout: that checkout's git state, and the
+// intents of the sessions using it (working ones first, then newest first).
+function groupsOf(state) {
+  const groups = new Map();
+  for (const intent of state.intents.values()) {
+    const key = checkoutKey(intent.who, intent.checkout);
+    if (!groups.has(key)) {
+      groups.set(key, { who: intent.who, checkout: intent.checkout, git: state.checkouts.get(key) ?? NO_GIT, intents: [] });
+    }
+    groups.get(key).intents.push(intent);
+  }
+  const rank = (i) => (i.status === "working" ? 0 : 1);
+  for (const group of groups.values()) {
+    group.intents.sort((a, b) => rank(a) - rank(b) || b.updated - a.updated);
+    group.updated = Math.max(group.git.updated, ...group.intents.map((i) => i.updated));
+  }
+  return [...groups.values()].sort((a, b) => b.updated - a.updated);
+}
 
 function age(ms) {
   const minutes = Math.round(ms / 60_000);
@@ -297,36 +365,36 @@ function age(ms) {
   return `${Math.floor(minutes / 60)}h${minutes % 60}m ago`;
 }
 
-// Render the board as text. With forAgent set, the caller's own entries are
+// Render the board as text. With forAgent set, the caller's own work is
 // left out and an instruction for the agent is appended.
-function render(entries, now, who, forAgent) {
-  const rows = [...entries.values()]
-    .filter((e) => !forAgent || e.who !== who)
-    .sort((a, b) => b.updated - a.updated);
-  if (!rows.length) return "";
+function render(state, now, who, forAgent) {
+  const groups = groupsOf(state).filter((g) => !forAgent || g.who !== who);
+  if (!groups.length) return "";
+  const label = (intent) => (intent.status === "working" ? "working now" : "finished");
 
-  const out = rows.map((e) => {
-    const commits = commitsOf(e);
+  const out = groups.map((g) => {
+    const { git } = g;
+    const [first, ...rest] = g.intents;
     const local = [];
-    if (e.files.length) local.push("uncommitted changes");
-    if (commits.length) local.push(`${commits.length} commit${commits.length === 1 ? "" : "s"} not pushed`);
-    const state = [e.status === "working" ? "working now" : "finished", ...local].join(", ");
-    const you = !forAgent && e.who === who ? " (you)" : "";
-    const detail = [];
-    if (e.files.length) detail.push(`    uncommitted files: ${e.files.join(", ")}`);
-    if (commits.length) {
+    if (git.files.length) local.push("uncommitted changes");
+    if (git.commits.length) local.push(`${git.commits.length} commit${git.commits.length === 1 ? "" : "s"} not pushed`);
+    const you = !forAgent && g.who === who ? " (you)" : "";
+    const detail = rest.map((i) => `    also ${label(i)}, ${age(now - i.updated)}: ${i.summary}`);
+    if (git.files.length) detail.push(`    uncommitted files: ${git.files.join(", ")}`);
+    if (git.commits.length) {
       detail.push("    commits not pushed:");
-      commits.forEach((c, i) => {
+      git.commits.forEach((c, i) => {
         detail.push(`      ${c.title}`);
         // Every body line is indented, so a commit message cannot pass for a board entry.
         if (c.body && (!forAgent || i < AGENT_COMMIT_BODIES)) {
           detail.push(...c.body.split("\n").map((line) => `          ${line}`.trimEnd()));
         }
       });
-      if (commitFilesOf(e).length) detail.push(`    files in those commits: ${commitFilesOf(e).join(", ")}`);
+      if (git.commitFiles.length) detail.push(`    files in those commits: ${git.commitFiles.join(", ")}`);
     }
-    if (e.base && hasLocalWork(e)) detail.push(`    based on: ${e.base}`);
-    return [`- ${e.who}${you} [${state}, ${age(now - e.updated)}]: ${e.summary}`, ...detail].join("\n");
+    if (git.base && hasLocalWork(git)) detail.push(`    based on: ${git.base}`);
+    const state = [label(first), ...local].join(", ");
+    return [`- ${g.who}${you} [${state}, ${age(now - first.updated)}]: ${first.summary}`, ...detail].join("\n");
   });
 
   if (!forAgent) return out.join("\n") + "\n";

@@ -109,6 +109,27 @@ out=$(hook bob UserPromptSubmit s2 "and a logout button")
 check "a branch without upstream reports its commits" "$out" "Try a popup flow"
 check "a branch without upstream says so" "$out" "feature has no upstream branch"
 
+# Two sessions in one checkout share one git state, whichever reported last.
+hook alice UserPromptSubmit s5 "a second session in the same checkout" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "one person in one checkout is one block" "$(printf '%s\n' "$out" | grep -c '^- alice')" "1"
+check "the block leads with the session that is working" "$out" "alice [working now, 1 commit not pushed"
+check "the other session is listed under it" "$out" "also finished"
+check "the shared commit is listed once" "$(printf '%s\n' "$out" | grep -c 'Try a popup flow')" "1"
+git -C "$work/alice" commit -q --amend -m "Popup flow, reworked"
+hook alice Stop s5 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "a rewritten commit replaces the old one for every session" "$out" "Popup flow, reworked"
+absent "no session still shows the commit that no longer exists" "$out" "Try a popup flow"
+
+# A claim made by hand during a turn is finished by that turn's end.
+(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board claim "checking the popup by hand" > /dev/null)
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "a claim shows as working" "$out" "alice [working now, 1 commit not pushed, just now]: checking the popup by hand"
+hook alice Stop s5 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+absent "the turn's end finishes the claim" "$out" "working now"
+
 # A prompt longer than the limit is cut, and visibly so.
 long=$(printf 'x%.0s' $(seq 1 450))
 hook alice UserPromptSubmit s9 "$long" > /dev/null
@@ -139,7 +160,7 @@ out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board claim "pairing with bob
 check "claim confirms" "$out" "claimed."
 
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board done)
-check "done releases entries" "$out" "released 3 entries"
+check "done releases entries" "$out" "released 4 entries"
 
 # A copy of the scripts only works from inside the repository it is installed in.
 before=$(cd "$work/bob" && NO_PROXY=127.0.0.1 tools/board list)
@@ -177,7 +198,7 @@ out=$(curl -s --noproxy '*' -H "Authorization: Bearer $new" "$url/r/$room/intent
 check "the new token works and entries survive rotation" "$out" "bob [working now"
 
 out=$(curl -s --noproxy '*' -H "Authorization: Bearer $new" -H 'Accept: application/json' "$url/r/$room/intents")
-check "the JSON view lists entries" "$out" '"who":"bob"'
+check "the JSON view groups by person and checkout" "$out" '{"who":"bob","checkout":'
 check "the dashboard page needs no token" "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "$url/dashboard")" "200"
 check "the dashboard page holds no data" "$(curl -s --noproxy '*' "$url/dashboard" | grep -c 'bob' || true)" "0"
 

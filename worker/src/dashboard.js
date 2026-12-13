@@ -75,6 +75,8 @@ const page = (nonce) => `<!doctype html>
   .files div { color: var(--text); }
   .files span { display: block; }
   .files .base { margin-top: 4px; }
+  .intent + .intent { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .sessions { min-width: 260px; }
   .files .body { white-space: pre-wrap; margin: 2px 0 8px 12px; }
   .empty { padding: 28px; text-align: center; color: var(--muted); }
   [hidden] { display: none !important; }
@@ -98,7 +100,7 @@ const page = (nonce) => `<!doctype html>
 
   <div class="scroll" id="result" hidden>
     <table>
-      <thead><tr><th>Who</th><th>State</th><th>Updated</th><th>Summary</th><th>Uncommitted files</th><th>Commits not pushed</th><th>Session</th></tr></thead>
+      <thead><tr><th>Who</th><th>Sessions</th><th>Uncommitted files</th><th>Commits not pushed</th><th>Git state read</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="empty" id="empty" hidden>The board is empty.</div>
@@ -126,23 +128,39 @@ const page = (nonce) => `<!doctype html>
   function show(data) {
     const rows = $("rows");
     rows.replaceChildren();
-    for (const e of data.entries) {
+    // One row per person and checkout: its sessions, and its one git state.
+    for (const g of data.groups) {
+      const git = g.git;
+      const local = git.files.length > 0 || git.commits.length > 0;
       const row = rows.insertRow();
-      cell(row, e.who, "who");
-      const commits = e.commits || [];
-      const local = e.files.length > 0 || commits.length > 0;
-      const kind = e.status === "working" ? "working" : local ? "dirty" : "done";
-      const label = { working: "Working now", dirty: "Finished, not pushed", done: "Finished" }[kind];
-      cell(row, label, "state " + kind);
-      const when = cell(row, age(data.now - e.updated), "when");
-      when.title = new Date(e.updated).toLocaleString();
-      cell(row, e.summary);
+      cell(row, g.who, "who");
+
+      const sessions = cell(row, "", "sessions");
+      for (const i of g.intents) {
+        const block = sessions.appendChild(document.createElement("div"));
+        block.className = "intent";
+        const kind = i.status === "working" ? "working" : local ? "dirty" : "done";
+        const label = { working: "Working now", dirty: "Finished, not pushed", done: "Finished" }[kind];
+        const state = block.appendChild(document.createElement("span"));
+        state.className = "state " + kind;
+        state.textContent = label;
+        const when = block.appendChild(document.createElement("span"));
+        when.className = "when";
+        when.textContent = " · " + age(data.now - i.updated);
+        when.title = new Date(i.updated).toLocaleString();
+        block.appendChild(document.createElement("div")).textContent = i.summary;
+        const id = block.appendChild(document.createElement("div"));
+        id.className = "session";
+        id.textContent = "session " + i.session;
+      }
+
       const files = cell(row, "", "files");
-      if (e.files.length) for (const f of e.files) files.appendChild(document.createElement("div")).textContent = f;
+      if (git.files.length) for (const f of git.files) files.appendChild(document.createElement("div")).textContent = f;
       else files.textContent = "none";
+
       const pending = cell(row, "", "files");
-      if (commits.length) {
-        for (const c of commits) {
+      if (git.commits.length) {
+        for (const c of git.commits) {
           pending.appendChild(document.createElement("div")).textContent = c.title;
           if (c.body) {
             const body = pending.appendChild(document.createElement("span"));
@@ -150,19 +168,22 @@ const page = (nonce) => `<!doctype html>
             body.className = "body";
           }
         }
-        const changed = e.commitFiles || [];
-        if (changed.length) pending.appendChild(document.createElement("span")).textContent = "files: " + changed.join(", ");
+        if (git.commitFiles.length) {
+          pending.appendChild(document.createElement("span")).textContent = "files: " + git.commitFiles.join(", ");
+        }
       } else pending.textContent = "none";
-      if (e.base && local) {
+      if (git.base && local) {
         const base = pending.appendChild(document.createElement("span"));
-        base.textContent = "based on " + e.base;
+        base.textContent = "based on " + git.base;
         base.className = "base";
       }
-      cell(row, e.session, "session");
+
+      const read = cell(row, git.updated ? age(data.now - git.updated) : "never", "when");
+      if (git.updated) read.title = new Date(git.updated).toLocaleString();
     }
     $("result").hidden = false;
-    $("empty").hidden = data.entries.length > 0;
-    rows.parentElement.hidden = data.entries.length === 0;
+    $("empty").hidden = data.groups.length > 0;
+    rows.parentElement.hidden = data.groups.length === 0;
   }
 
   function fail(message) {
@@ -189,9 +210,9 @@ const page = (nonce) => `<!doctype html>
     const data = await response.json();
     current = { room, token };
     show(data);
-    const n = data.entries.length;
+    const n = data.groups.reduce((sum, g) => sum + g.intents.length, 0);
     $("status").className = "";
-    $("status").textContent = "Room " + room + ": " + n + (n === 1 ? " entry" : " entries") +
+    $("status").textContent = "Room " + room + ": " + n + (n === 1 ? " session" : " sessions") +
       ", loaded " + new Date().toLocaleTimeString();
   }
 

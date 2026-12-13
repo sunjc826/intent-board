@@ -27,7 +27,8 @@ shell script that calls `curl`, committed to the team's own repository.
 - alice [working now, uncommitted changes, 2m ago]: add Google sign-in to the login page
     uncommitted files: src/auth/session.ts, src/pages/login.tsx
     based on: origin/main 77aa001 Initial project
-- bob [finished, 2 commits not pushed, 14m ago]: move the score table to its own module
+- bob [working now, 2 commits not pushed, 1m ago]: add a total line under the table
+    also finished, 14m ago: move the score table to its own module
     commits not pushed:
       9f8e7d6 Move score table to scores.ts
           Scores now live in src/db/scores.ts behind getScores() and
@@ -152,8 +153,9 @@ and by the board, and nothing is posted; it is never shortened silently.
 ## Dashboard
 
 Open `/dashboard` on the board's URL, enter a room name and its token, and
-the page lists the room's entries: who, state, age, summary, uncommitted
-files, unpushed commits and session id. It is read-only and refreshes every 10 seconds while
+the page lists the room one row per person and checkout: their sessions
+(state, age, summary, session id), and that checkout's uncommitted files,
+unpushed commits and when its git state was last reported. It is read-only and refreshes every 10 seconds while
 the tab is visible. The token is kept in the page's memory only and is sent
 in a request header, never in the URL. The admin token works here too.
 
@@ -183,9 +185,29 @@ No file contents, diffs or author details are sent. Teammates
 see everything the board keeps, so do not paste secrets into prompts while
 the hook is on.
 
-Entries expire by themselves: 45 minutes for work in progress with no new
-prompt, 4 hours for finished work with uncommitted files or unpushed commits,
-10 minutes for finished work that is fully pushed.
+## How entries are kept
+
+The board stores two kinds of record and shows them together:
+
+- an **intent** per session: who, what they asked for, and whether the turn
+  is still running;
+- one **git state** per person and checkout, replaced by every hook or claim
+  that person sends from that checkout.
+
+A working copy has only one state, so sessions that share a checkout are
+shown as one block with that state, whichever of them reported last. A
+person with two clones or worktrees gets a block for each. The checkout is
+identified by a checksum of its path; the path is not sent.
+
+The board only learns of a change when a hook or claim arrives. A push or
+commit made by hand after a turn has ended shows up at that person's next
+prompt.
+
+A turn's end marks that session's intent finished, along with a claim made
+by hand from the same checkout. Intents expire by themselves: 45 minutes for
+work in progress with no new prompt, 10 minutes once finished. The newest
+intent of a checkout is kept for as long as that checkout has uncommitted
+files or unpushed commits, up to 4 hours after its state was last reported.
 
 ## API
 
@@ -196,9 +218,9 @@ room that does not exist answers a room token exactly like a wrong token does.
 
 | Request | Purpose |
 |---|---|
-| `GET /r/<room>/intents` | Everyone's entries. With `Accept: application/json`, the raw entries as JSON. |
+| `GET /r/<room>/intents` | Everyone's entries. With `Accept: application/json`, the same grouped by person and checkout, as JSON. |
 | `GET /dashboard` | The dashboard page. Needs no token; holds no data. |
-| `POST /r/<room>/hook` | Multipart form. `body`: a `UserPromptSubmit` or `Stop` hook payload. Optional: `files` and `commit_files` (one per line), `commits` (records separated by the ASCII record separator, each "hash subject" then the body), and `base`. Header: `X-Board-Who`. Replies with the other people's entries. |
+| `POST /r/<room>/hook` | Multipart form. `body`: a `UserPromptSubmit` or `Stop` hook payload. Optional: `checkout` (an opaque id for the working copy), `files` and `commit_files` (one per line), `commits` (records separated by the ASCII record separator, each "hash subject" then the body), and `base`. Header: `X-Board-Who`. Replies with the other people's entries. |
 | `POST /r/<room>/claim` | Same form, with `body` holding a description of at most 400 characters. |
 | `DELETE /r/<room>/intents` | Remove the entries of `X-Board-Who`. |
 | `PUT /r/<room>` | Admin. Create the room, or rotate its token if it exists. Replies with the new token. |

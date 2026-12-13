@@ -31,6 +31,10 @@ who=${who:-$(id -un)}
 # subject and message body, separated by the ASCII record separator), the
 # files those commits change, and where that tracking branch was at the last
 # fetch (it may itself be behind the remote).
+# An opaque id for this working copy, so the board keeps one git state per
+# checkout however many sessions use it. It is a checksum of the path; the
+# path itself is not sent.
+checkout=$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 files=$(git -C "$root" status --porcelain 2>/dev/null | cut -c4- | head -n 40 | tr -d '\r"')
 upstream=$(git -C "$root" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)
 if [ -n "$upstream" ]; then
@@ -49,6 +53,7 @@ reply=$(curl --silent --show-error --max-time 5 \
   --header "Authorization: Bearer $BOARD_TOKEN" \
   --header "X-Board-Who: $who" \
   --form 'body=<-' \
+  --form-string "checkout=$checkout" \
   --form-string "files=$files" \
   --form-string "commits=$commits" \
   --form-string "commit_files=$commit_files" \
