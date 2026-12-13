@@ -95,6 +95,11 @@ new=$(printf '%s\n' "$out" | sed -n 's/^token: //p')
 out=$(curl -s --noproxy '*' -H "Authorization: Bearer $new" "$url/r/$room/intents")
 check "the new token works and entries survive rotation" "$out" "bob [working now"
 
+out=$(curl -s --noproxy '*' -H "Authorization: Bearer $new" -H 'Accept: application/json' "$url/r/$room/intents")
+check "the JSON view lists entries" "$out" '"who":"bob"'
+check "the dashboard page needs no token" "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "$url/dashboard")" "200"
+check "the dashboard page holds no data" "$(curl -s --noproxy '*' "$url/dashboard" | grep -c 'bob' || true)" "0"
+
 check "admin deletes a room" "$(admin delete "$room")" "deleted room $room"
 check "a deleted room refuses its token" "$(status "$new" "/r/$room/intents")" "401"
 admin delete "$room-other" > /dev/null

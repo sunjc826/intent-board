@@ -1,0 +1,196 @@
+// A read-only page for people: enter a room name and its token, see what is
+// on the board. The token stays in the page's memory; it is sent only in the
+// Authorization header of requests to this same board, never in a URL.
+
+export function dashboardResponse() {
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+  return new Response(page(nonce), {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": [
+        "default-src 'none'",
+        `script-src 'nonce-${nonce}'`,
+        `style-src 'nonce-${nonce}'`,
+        "connect-src 'self'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+      ].join("; "),
+    },
+  });
+}
+
+const page = (nonce) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>intent-board</title>
+<style nonce="${nonce}">
+  :root {
+    color-scheme: light dark;
+    --bg: #fafaf8; --panel: #fff; --text: #1c1c1a; --muted: #6b6b66; --line: #e2e2dc;
+    --accent: #2f5fd0; --working: #1a7f4b; --dirty: #a35a00; --done: #6b6b66; --error: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecece8; --muted: #9c9c95; --line: #33332f;
+      --accent: #8fb0ff; --working: #5fd39a; --dirty: #f0b25a; --done: #9c9c95; --error: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); flex: 1 1 200px; }
+  input[type=text], input[type=password] { font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; width: 100%; }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0;
+    border-radius: 6px; padding: 9px 16px; cursor: pointer; }
+  @media (prefers-color-scheme: dark) { button { color: #10131c; } }
+  .bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between;
+    margin: 20px 0 8px; color: var(--muted); font-size: 13px; min-height: 24px; }
+  .bar label { display: flex; flex: none; align-items: center; gap: 6px; }
+  .error { color: var(--error); }
+  .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  td.who { font-weight: 600; white-space: nowrap; }
+  td.when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .state { white-space: nowrap; font-weight: 600; }
+  .state.working { color: var(--working); } .state.dirty { color: var(--dirty); } .state.done { color: var(--done); }
+  .files, .session { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted);
+    overflow-wrap: anywhere; }
+  .files { min-width: 210px; }
+  .files div { color: var(--text); }
+  .empty { padding: 28px; text-align: center; color: var(--muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>intent-board</h1>
+  <p class="sub">See what is on a room's board. Read-only.</p>
+
+  <form id="form" autocomplete="off">
+    <label>Room name <input id="room" type="text" required pattern="[A-Za-z0-9_\\-]{1,64}" spellcheck="false"></label>
+    <label>Room token <input id="token" type="password" required autocomplete="off"></label>
+    <button type="submit">Show board</button>
+  </form>
+
+  <div class="bar">
+    <span id="status" role="status"></span>
+    <label><input id="auto" type="checkbox" checked> Refresh every 10 seconds</label>
+  </div>
+
+  <div class="scroll" id="result" hidden>
+    <table>
+      <thead><tr><th>Who</th><th>State</th><th>Updated</th><th>Summary</th><th>Uncommitted files</th><th>Session</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>The board is empty.</div>
+  </div>
+</main>
+<script nonce="${nonce}">
+  const $ = (id) => document.getElementById(id);
+  let current = null; // { room, token } once a board has loaded
+  let timer = null;
+
+  const cell = (row, text, className) => {
+    const td = row.insertCell();
+    if (className) td.className = className;
+    td.textContent = text;
+    return td;
+  };
+
+  function age(ms) {
+    const minutes = Math.round(ms / 60000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return minutes + "m ago";
+    return Math.floor(minutes / 60) + "h" + (minutes % 60) + "m ago";
+  }
+
+  function show(data) {
+    const rows = $("rows");
+    rows.replaceChildren();
+    for (const e of data.entries) {
+      const row = rows.insertRow();
+      cell(row, e.who, "who");
+      const kind = e.status === "working" ? "working" : e.files.length ? "dirty" : "done";
+      const label = { working: "Working now", dirty: "Finished, not committed", done: "Finished" }[kind];
+      cell(row, label, "state " + kind);
+      const when = cell(row, age(data.now - e.updated), "when");
+      when.title = new Date(e.updated).toLocaleString();
+      cell(row, e.summary);
+      const files = cell(row, "", "files");
+      if (e.files.length) for (const f of e.files) files.appendChild(document.createElement("div")).textContent = f;
+      else files.textContent = "none";
+      cell(row, e.session, "session");
+    }
+    $("result").hidden = false;
+    $("empty").hidden = data.entries.length > 0;
+    rows.parentElement.hidden = data.entries.length === 0;
+  }
+
+  function fail(message) {
+    $("status").textContent = message;
+    $("status").className = "error";
+  }
+
+  async function load(room, token) {
+    let response;
+    try {
+      response = await fetch("/r/" + encodeURIComponent(room) + "/intents", {
+        headers: { authorization: "Bearer " + token, accept: "application/json" },
+        cache: "no-store",
+      });
+    } catch {
+      return fail("Could not reach the board.");
+    }
+    if (response.status === 401) {
+      current = null;
+      $("result").hidden = true;
+      return fail("Refused: the room name or the token is wrong.");
+    }
+    if (!response.ok) return fail("The board answered with HTTP " + response.status + ".");
+    const data = await response.json();
+    current = { room, token };
+    show(data);
+    const n = data.entries.length;
+    $("status").className = "";
+    $("status").textContent = "Room " + room + ": " + n + (n === 1 ? " entry" : " entries") +
+      ", loaded " + new Date().toLocaleTimeString();
+  }
+
+  function schedule() {
+    clearInterval(timer);
+    if ($("auto").checked) {
+      timer = setInterval(() => {
+        if (current && !document.hidden) load(current.room, current.token);
+      }, 10000);
+    }
+  }
+
+  $("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    load($("room").value.trim(), $("token").value.trim());
+  });
+  $("auto").addEventListener("change", schedule);
+  document.addEventListener("visibilitychange", () => {
+    if (current && !document.hidden && $("auto").checked) load(current.room, current.token);
+  });
+  schedule();
+</script>
+</body>
+</html>
+`;

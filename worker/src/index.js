@@ -9,6 +9,7 @@
 // anything. Each room has its own token, which only works in that room.
 
 import { DurableObject } from "cloudflare:workers";
+import { dashboardResponse } from "./dashboard.js";
 
 const WORKING_TTL = 45 * 60_000; // a "working" entry with no update for this long is dropped
 const IDLE_DIRTY_TTL = 4 * 60 * 60_000; // finished, but still has uncommitted files
@@ -48,7 +49,8 @@ function newToken() {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/") return text("intent-board is running. See the README for the API.\n");
+    if (url.pathname === "/") return text("intent-board is running. /dashboard shows a room.\n");
+    if (url.pathname === "/dashboard" && request.method === "GET") return dashboardResponse();
 
     const match = url.pathname.match(/^\/r\/([A-Za-z0-9_-]{1,64})(?:\/(hook|intents|claim))?$/);
     if (!match) return text("not found\n", 404);
@@ -106,6 +108,10 @@ export class Room extends DurableObject {
     const entries = await this.load(now);
 
     if (action === "intents" && request.method === "GET") {
+      if ((request.headers.get("accept") || "").includes("application/json")) {
+        const list = [...entries.values()].sort((a, b) => b.updated - a.updated);
+        return Response.json({ room, now, entries: list }, { headers: { "cache-control": "no-store" } });
+      }
       return text(render(entries, now, who, false) || "The board is empty.\n");
     }
 

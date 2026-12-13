@@ -129,6 +129,14 @@ tools/board claim "rewriting the leaderboard query"
 tools/board done
 ```
 
+## Dashboard
+
+Open `/dashboard` on the board's URL, enter a room name and its token, and
+the page lists the room's entries: who, state, age, summary, uncommitted
+files and session id. It is read-only and refreshes every 10 seconds while
+the tab is visible. The token is kept in the page's memory only and is sent
+in a request header, never in the URL. The admin token works here too.
+
 ## What is sent
 
 The hook sends the harness's hook payload to your board: the prompt text, the
@@ -150,7 +158,8 @@ room that does not exist answers a room token exactly like a wrong token does.
 
 | Request | Purpose |
 |---|---|
-| `GET /r/<room>/intents` | Everyone's entries. |
+| `GET /r/<room>/intents` | Everyone's entries. With `Accept: application/json`, the raw entries as JSON. |
+| `GET /dashboard` | The dashboard page. Needs no token; holds no data. |
 | `POST /r/<room>/hook` | Body: a `UserPromptSubmit` or `Stop` hook payload. Headers: `X-Board-Who`, optional `X-Board-Files` (comma-separated). Replies with the other people's entries. |
 | `POST /r/<room>/claim` | Body: a one-line description. Same headers. |
 | `DELETE /r/<room>/intents` | Remove the entries of `X-Board-Who`. |
