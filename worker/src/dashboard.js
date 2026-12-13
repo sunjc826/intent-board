@@ -2,6 +2,8 @@
 // on the board. The token stays in the page's memory; it is sent only in the
 // Authorization header of requests to this same board, never in a URL.
 
+import { JSON_FORMAT } from "./format.js";
+
 export function dashboardResponse() {
   const nonce = crypto.randomUUID().replace(/-/g, "");
   return new Response(page(nonce), {
@@ -107,6 +109,7 @@ const page = (nonce) => `<!doctype html>
   </div>
 </main>
 <script nonce="${nonce}">
+  const FORMAT = ${JSON_FORMAT}; // the shape of the JSON view this page understands
   const $ = (id) => document.getElementById(id);
   let current = null; // { room, token } once a board has loaded
   let timer = null;
@@ -212,8 +215,14 @@ const page = (nonce) => `<!doctype html>
     }
     if (!response.ok) return fail("The board answered with HTTP " + response.status + ".");
     const data = await response.json();
+    // A tab left open across an update of the board still runs the old page.
+    if (data.format !== FORMAT) return fail("The board has been updated since this page was loaded. Reload the page.");
     current = { room, token };
-    show(data);
+    try {
+      show(data);
+    } catch (error) {
+      return fail("Could not display the board (" + error.message + "). Try reloading the page.");
+    }
     const n = data.groups.reduce((sum, g) => sum + g.intents.length, 0);
     $("status").className = "";
     $("status").textContent = "Room " + room + ": " + n + (n === 1 ? " session" : " sessions") +

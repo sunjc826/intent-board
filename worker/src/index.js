@@ -10,6 +10,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { dashboardResponse } from "./dashboard.js";
+import { JSON_FORMAT } from "./format.js";
 
 const WORKING_TTL = 45 * 60_000; // a "working" entry with no update for this long is dropped
 const IDLE_TTL = 10 * 60_000; // a finished intent, unless it is the one describing unpushed work
@@ -108,7 +109,7 @@ export class Room extends DurableObject {
 
     if (action === "intents" && request.method === "GET") {
       if ((request.headers.get("accept") || "").includes("application/json")) {
-        return Response.json({ room, now, groups: groupsOf(state) }, { headers: { "cache-control": "no-store" } });
+        return Response.json({ format: JSON_FORMAT, room, now, groups: groupsOf(state) }, { headers: { "cache-control": "no-store" } });
       }
       return text(render(state, now, who, false) || "The board is empty.\n");
     }
