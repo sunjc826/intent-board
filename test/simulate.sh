@@ -201,6 +201,17 @@ check "claim confirms" "$out" "claimed."
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board done)
 check "done releases entries" "$out" "released 4 entries"
 
+# Joining writes the settings and checks them against the board.
+cp "$work/bob/.board.env" "$work/bob.env.saved"
+rm "$work/bob/.board.env"
+out=$(cd "$work/bob" && BOARD_TOKEN=$token NO_PROXY=127.0.0.1 tools/board join "$url/" "$room" 2>&1)
+check "join accepts a valid room and token" "$out" "joined room $room"
+out=$(cd "$work/bob" && NO_PROXY=127.0.0.1 tools/board list)
+check "the joined checkout can read the board" "$out" "bob"
+out=$(cd "$work/bob" && BOARD_TOKEN=wrong-token-000 NO_PROXY=127.0.0.1 tools/board join "$url" "$room" 2>&1 && echo "exit=0" || echo "exit=$?")
+check "join reports a token the board refuses" "$out" "did not accept"
+cp "$work/bob.env.saved" "$work/bob/.board.env"
+
 # A copy of the scripts only works from inside the repository it is installed in.
 before=$(cd "$work/bob" && NO_PROXY=127.0.0.1 tools/board list)
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 "$work/bob/tools/board" claim "from the wrong repo" 2>&1 && echo "exit=0" || echo "exit=$?")

@@ -96,21 +96,47 @@ Share the URL, the room name and the room token with the team privately.
 
 ## Add it to a project (one person, once per repository)
 
-Copy these into the team's repository and commit them:
+From a checkout of this repository:
 
-| From this repository | To the project | For |
-|---|---|---|
-| `tools/board-hook.sh`, `tools/board` | `tools/` | everyone |
-| `samples/codex/.codex/hooks.json` | `.codex/hooks.json` | Codex |
-| `samples/claude/.claude/settings.json` | `.claude/settings.json` (merge the `hooks` key if the file exists) | Claude Code |
-| `samples/AGENTS.snippet.md` | append to `AGENTS.md` | agents without hooks, and as a reminder for the rest |
+```bash
+./bootstrap.sh /path/to/your/project
+```
 
-Add `.board.env` to the project's `.gitignore`.
+It installs the client into the project and commits nothing, so you can
+review the result first. It is safe to run again; that is also how you
+upgrade the scripts. What it does:
+
+| In the project | Action |
+|---|---|
+| `tools/board`, `tools/board-hook.sh` | Copied from `tools/`, replacing older copies. |
+| `.codex/hooks.json` | Created from `samples/codex/`, or the board's hooks merged into the existing file. |
+| `.claude/settings.json` | Created from `samples/claude/`, or the board's hooks merged into the existing file. |
+| `AGENTS.md` | The section in `samples/AGENTS.snippet.md` appended, once. |
+| `CLAUDE.md` | Linked to `AGENTS.md` if absent; otherwise the same section appended, once. |
+| `.gitignore` | `.board.env` added. |
+
+Merging into an existing hook file keeps the project's other hooks and
+settings, and needs `python3`; without it the file is left alone and the
+script says so. Then commit `tools/`, `.codex/`, `.claude/`, `AGENTS.md`,
+`CLAUDE.md` and `.gitignore`.
 
 ## Join (each person)
 
-Copy `samples/board.env.example` to `.board.env` in the project root and fill
-in the URL, the room and the room token. That is all; the next prompt is announced.
+In your own checkout of the project:
+
+```bash
+tools/board join https://intent-board.YOUR-SUBDOMAIN.workers.dev our-hackathon-team
+```
+
+It asks for the room token without showing it, writes `.board.env`
+(readable only by you) and checks that the board accepts it. The token is
+never given on the command line, where it would be saved in shell history;
+to script it, set `BOARD_TOKEN` in the environment instead. Writing
+`.board.env` by hand from `samples/board.env.example` works too. The next
+prompt is then announced.
+
+The person setting up the project can do both steps at once with
+`./bootstrap.sh /path/to/your/project --join <board-url> <room>`.
 
 - **Codex** only loads a project's `.codex/hooks.json` once the project is
   trusted (`codex --trust`, or accept the trust prompt).
@@ -253,6 +279,13 @@ room that does not exist answers a room token exactly like a wrong token does.
   rule in Cloudflare.
 
 ## Test locally
+
+```bash
+sh test/bootstrap.sh
+```
+
+checks `bootstrap.sh` and needs nothing running. For the rest, start a local
+board:
 
 ```bash
 cd worker && pnpm install && node_modules/.bin/wrangler dev --port 8799 --var ADMIN_TOKEN:dev-admin-token

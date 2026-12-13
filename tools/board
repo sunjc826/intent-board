@@ -5,6 +5,7 @@
 #   board list                      show everyone's current work
 #   board claim "what I am doing"   announce work (uncommitted files and unpushed commits are attached)
 #   board done                      remove your entries
+#   board join <board-url> <room>   write this checkout's .board.env (asks for the room token)
 
 # This copy is installed in one repository and works only there. It reads
 # its settings and the git state it reports from the repository that contains
@@ -18,10 +19,40 @@ if [ -z "$root" ] || [ "$root" != "$here" ]; then
   echo "board: this copy belongs to ${root:-no repository} and only runs from inside it" >&2
   exit 1
 fi
+
+# join: write this checkout's settings. The token is asked for without echo,
+# or taken from BOARD_TOKEN in the environment; it is never a command-line
+# argument, where it would end up in shell history.
+if [ "$1" = join ]; then
+  [ -n "$2" ] && [ -n "$3" ] || { echo "usage: board join <board-url> <room>" >&2; exit 1; }
+  case "$2" in http://* | https://*) ;; *) echo "board: the board URL must start with http:// or https://" >&2; exit 1 ;; esac
+  case "$3" in *[!A-Za-z0-9_-]*) echo "board: a room name may only contain letters, digits, - and _" >&2; exit 1 ;; esac
+  token=$BOARD_TOKEN
+  if [ -z "$token" ]; then
+    [ -t 0 ] || { echo "board: no terminal to ask for the token; set BOARD_TOKEN in the environment" >&2; exit 1; }
+    printf 'Room token for %s (input is hidden): ' "$3" >&2
+    stty -echo; read -r token; stty echo; printf '\n' >&2
+  fi
+  case "$token" in "" | *[!A-Za-z0-9_-]*) echo "board: that does not look like a room token" >&2; exit 1 ;; esac
+  git -C "$root" check-ignore -q .board.env || {
+    echo "board: .board.env is not ignored by git in this repository; add it to .gitignore first" >&2; exit 1; }
+  (umask 077; printf 'BOARD_URL=%s\nBOARD_TOKEN=%s\nBOARD_ROOM=%s\n' "${2%/}" "$token" "$3" > "$root/.board.env")
+  unset BOARD_URL BOARD_TOKEN BOARD_ROOM BOARD_WHO token
+  . "$root/.board.env"
+  if curl --silent --fail --max-time 10 --output /dev/null \
+    --header "Authorization: Bearer $BOARD_TOKEN" "$BOARD_URL/r/$BOARD_ROOM/intents"; then
+    echo "board: joined room $BOARD_ROOM; settings written to .board.env"
+  else
+    echo "board: wrote .board.env, but the board did not accept it. Check the URL, room and token." >&2
+    exit 1
+  fi
+  exit 0
+fi
+
 unset BOARD_URL BOARD_TOKEN BOARD_ROOM BOARD_WHO
 [ -f "$root/.board.env" ] && . "$root/.board.env"
 if [ -z "$BOARD_URL" ] || [ -z "$BOARD_TOKEN" ] || [ -z "$BOARD_ROOM" ]; then
-  echo "board: set BOARD_URL, BOARD_TOKEN and BOARD_ROOM in $root/.board.env" >&2
+  echo "board: this checkout has not joined a board; run: tools/board join <board-url> <room>" >&2
   exit 1
 fi
 who=${BOARD_WHO:-$(git -C "$root" config user.name 2>/dev/null)}
@@ -82,5 +113,5 @@ case "$1" in
       "$base_url/claim"
     ;;
   done) call --request DELETE "$base_url/intents" ;;
-  *) echo "usage: board list | claim \"what I am doing\" | done" >&2; exit 1 ;;
+  *) echo "usage: board list | claim \"what I am doing\" | done | join <board-url> <room>" >&2; exit 1 ;;
 esac
