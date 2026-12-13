@@ -30,6 +30,8 @@ shell script that calls `curl`, committed to the team's own repository.
 - bob [finished, 2 commits not pushed, 14m ago]: move the score table to its own module
     commits not pushed:
       9f8e7d6 Move score table to scores.ts
+          Scores now live in src/db/scores.ts behind getScores() and
+          addScore(). schema.ts only keeps the table definitions.
       1a2b3c4 Extract schema helpers
     files in those commits: src/db/schema.ts, src/db/scores.ts
     based on: origin/main 4c1d9e2 Add leaderboard page
@@ -158,15 +160,17 @@ discards the rest.
 The state of your checkout, read with git:
 
 - the names of files with uncommitted changes (up to 40);
-- the commits on your branch that are not on its upstream tracking branch, as
-  short hash and subject line (up to 20), and the names of the files they
-  change;
+- the commits on your branch that are not on its upstream tracking branch
+  (up to 20): short hash, subject line and message body, and the names of
+  the files they change. The board keeps the first 600 characters of each
+  body. An agent is shown the bodies of the five newest commits per entry;
+  `tools/board list` and the dashboard show all of them;
 - the name of the upstream tracking branch and the commit it pointed to at
   your last fetch. That branch can itself be behind the remote, so this tells
   teammates what your work is based on. A branch with no upstream reports the
   commits that are on no remote branch.
 
-No file contents, diffs, commit bodies or author details are sent. Teammates
+No file contents, diffs or author details are sent. Teammates
 see everything the board keeps, so do not paste secrets into prompts while
 the hook is on.
 
@@ -185,7 +189,7 @@ room that does not exist answers a room token exactly like a wrong token does.
 |---|---|
 | `GET /r/<room>/intents` | Everyone's entries. With `Accept: application/json`, the raw entries as JSON. |
 | `GET /dashboard` | The dashboard page. Needs no token; holds no data. |
-| `POST /r/<room>/hook` | Multipart form. `body`: a `UserPromptSubmit` or `Stop` hook payload. Optional, one item per line: `files`, `commits`, `commit_files`; and `base`. Header: `X-Board-Who`. Replies with the other people's entries. |
+| `POST /r/<room>/hook` | Multipart form. `body`: a `UserPromptSubmit` or `Stop` hook payload. Optional: `files` and `commit_files` (one per line), `commits` (records separated by the ASCII record separator, each "hash subject" then the body), and `base`. Header: `X-Board-Who`. Replies with the other people's entries. |
 | `POST /r/<room>/claim` | Same form, with `body` holding a description of at most 400 characters. |
 | `DELETE /r/<room>/intents` | Remove the entries of `X-Board-Who`. |
 | `PUT /r/<room>` | Admin. Create the room, or rotate its token if it exists. Replies with the new token. |

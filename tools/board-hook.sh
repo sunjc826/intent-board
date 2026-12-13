@@ -15,18 +15,19 @@ who=${BOARD_WHO:-$(git config user.name 2>/dev/null)}
 who=${who:-$(id -un)}
 
 # State of this checkout that teammates cannot see on the remote yet:
-# uncommitted files, commits that are not on the upstream tracking branch, the
+# uncommitted files, commits that are not on the upstream tracking branch (hash,
+# subject and message body, separated by the ASCII record separator), the
 # files those commits change, and where that tracking branch was at the last
 # fetch (it may itself be behind the remote).
 files=$(git -C "$root" status --porcelain 2>/dev/null | cut -c4- | head -n 40 | tr -d '\r"')
 upstream=$(git -C "$root" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)
 if [ -n "$upstream" ]; then
-  commits=$(git -C "$root" log --format='%h %s' -n 20 "$upstream..HEAD" 2>/dev/null)
+  commits=$(git -C "$root" log --format='%x1e%h %s%n%b' -n 20 "$upstream..HEAD" 2>/dev/null | head -c 20000)
   commit_files=$(git -C "$root" diff --name-only "$upstream...HEAD" 2>/dev/null | head -n 40)
   base="$upstream $(git -C "$root" log -1 --format='%h %s' "$upstream" 2>/dev/null)"
 else
   # No upstream: report the commits that are on no remote branch at all.
-  commits=$(git -C "$root" log --format='%h %s' -n 20 HEAD --not --remotes 2>/dev/null)
+  commits=$(git -C "$root" log --format='%x1e%h %s%n%b' -n 20 HEAD --not --remotes 2>/dev/null | head -c 20000)
   commit_files=$(git -C "$root" log --format= --name-only -n 20 HEAD --not --remotes 2>/dev/null | sort -u | head -n 40)
   base="$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null) has no upstream branch"
 fi

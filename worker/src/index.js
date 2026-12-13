@@ -19,6 +19,8 @@ const MAX_SUMMARY = 400;
 const MAX_FILES = 40;
 const MAX_ENTRIES = 60;
 const MAX_COMMITS = 20;
+const MAX_COMMIT_BODY = 600; // characters of one commit's message body that are kept
+const AGENT_COMMIT_BODIES = 5; // an agent is shown the bodies of this many newest commits per entry
 
 const text = (body, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -105,7 +107,9 @@ export class Room extends DurableObject {
 
     if (action === "intents" && request.method === "GET") {
       if ((request.headers.get("accept") || "").includes("application/json")) {
-        const list = [...entries.values()].sort((a, b) => b.updated - a.updated);
+        const list = [...entries.values()]
+          .map((e) => ({ ...e, commits: commitsOf(e), commitFiles: commitFilesOf(e) }))
+          .sort((a, b) => b.updated - a.updated);
         return Response.json({ room, now, entries: list }, { headers: { "cache-control": "no-store" } });
       }
       return text(render(entries, now, who, false) || "The board is empty.\n");
@@ -247,8 +251,8 @@ async function readInput(request) {
     git: {
       // Files with uncommitted changes.
       files: lines(field("files"), MAX_FILES, 200),
-      // Commits that are not on the upstream tracking branch, newest first: "<hash> <subject>".
-      commits: lines(field("commits"), MAX_COMMITS, 160),
+      // Commits that are not on the upstream tracking branch, newest first.
+      commits: parseCommits(field("commits")),
       // Files those commits change.
       commitFiles: lines(field("commit_files"), MAX_FILES, 200),
       // Where the upstream tracking branch was at the last fetch: "<branch> <hash> <subject>".
@@ -257,8 +261,30 @@ async function readInput(request) {
   };
 }
 
-// Entries stored before commits were tracked have no such fields.
-const commitsOf = (e) => e.commits ?? [];
+// The client separates commits with the ASCII record separator. Each record
+// is "<hash> <subject>" on its first line and the message body after it.
+// (A client from before bodies were sent has one commit per line instead.)
+function parseCommits(value) {
+  const records = value.includes("\u001e") ? value.split("\u001e") : value.split("\n");
+  return records
+    .map((record) => {
+      const [first, ...rest] = record.replace(/\r/g, "").split("\n");
+      const body = rest
+        .map((line) => line.replace(/[\u0000-\u001f\u007f]+/g, " ").trimEnd())
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      return {
+        title: clean(first, 160),
+        body: body.length > MAX_COMMIT_BODY ? body.slice(0, MAX_COMMIT_BODY - 1) + "…" : body,
+      };
+    })
+    .filter((commit) => commit.title)
+    .slice(0, MAX_COMMITS);
+}
+
+// Entries stored by earlier versions have no commits, or commits as plain strings.
+const commitsOf = (e) => (e.commits ?? []).map((c) => (typeof c === "string" ? { title: c, body: "" } : c));
 const commitFilesOf = (e) => e.commitFiles ?? [];
 const hasLocalWork = (e) => e.files.length > 0 || commitsOf(e).length > 0;
 
@@ -289,7 +315,14 @@ function render(entries, now, who, forAgent) {
     const detail = [];
     if (e.files.length) detail.push(`    uncommitted files: ${e.files.join(", ")}`);
     if (commits.length) {
-      detail.push("    commits not pushed:", ...commits.map((c) => `      ${c}`));
+      detail.push("    commits not pushed:");
+      commits.forEach((c, i) => {
+        detail.push(`      ${c.title}`);
+        // Every body line is indented, so a commit message cannot pass for a board entry.
+        if (c.body && (!forAgent || i < AGENT_COMMIT_BODIES)) {
+          detail.push(...c.body.split("\n").map((line) => `          ${line}`.trimEnd()));
+        }
+      });
       if (commitFilesOf(e).length) detail.push(`    files in those commits: ${commitFilesOf(e).join(", ")}`);
     }
     if (e.base && hasLocalWork(e)) detail.push(`    based on: ${e.base}`);

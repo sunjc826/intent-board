@@ -75,6 +75,7 @@ const page = (nonce) => `<!doctype html>
   .files div { color: var(--text); }
   .files span { display: block; }
   .files .base { margin-top: 4px; }
+  .files .body { white-space: pre-wrap; margin: 2px 0 8px 12px; }
   .empty { padding: 28px; text-align: center; color: var(--muted); }
   [hidden] { display: none !important; }
 </style>
@@ -141,7 +142,14 @@ const page = (nonce) => `<!doctype html>
       else files.textContent = "none";
       const pending = cell(row, "", "files");
       if (commits.length) {
-        for (const c of commits) pending.appendChild(document.createElement("div")).textContent = c;
+        for (const c of commits) {
+          pending.appendChild(document.createElement("div")).textContent = c.title;
+          if (c.body) {
+            const body = pending.appendChild(document.createElement("span"));
+            body.textContent = c.body;
+            body.className = "body";
+          }
+        }
         const changed = e.commitFiles || [];
         if (changed.length) pending.appendChild(document.createElement("span")).textContent = "files: " + changed.join(", ");
       } else pending.textContent = "none";
