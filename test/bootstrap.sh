@@ -69,6 +69,22 @@ check "join reports a board it cannot reach" sh -c "printf '%s' '$out' | grep -q
 check "join without a token or a terminal is refused" sh -c "! tools/board join http://127.0.0.1:1 demo < /dev/null"
 check "join refuses a bad room name" sh -c "! BOARD_TOKEN=x tools/board join http://127.0.0.1:1 'bad room'"
 
+# The prompt must not show the token, even when it is sent the instant the
+# prompt appears. Needs expect; skipped where that is not installed.
+if command -v expect >/dev/null 2>&1; then
+  rm -f .board.env
+  shown=$(env -u BOARD_TOKEN TOK=typed-token-456 expect -c '
+    set timeout 20
+    spawn tools/board join http://127.0.0.1:1 demo
+    expect "input is hidden"
+    send -- "$env(TOK)\r"
+    expect eof' 2>&1 || true)
+  check "the prompt takes a typed token" grep -qx 'BOARD_TOKEN=typed-token-456' .board.env
+  check "the typed token is not echoed" sh -c "! printf '%s' '$shown' | grep -q typed-token-456"
+else
+  echo "skip the prompt checks (expect is not installed)"
+fi
+
 # A project set up without the .gitignore rule: join ignores the file locally.
 git init -q "$work/bare"
 mkdir "$work/bare/tools"

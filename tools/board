@@ -30,8 +30,15 @@ if [ "$1" = join ]; then
   token=$BOARD_TOKEN
   if [ -z "$token" ]; then
     [ -t 0 ] || { echo "board: no terminal to ask for the token; set BOARD_TOKEN in the environment" >&2; exit 1; }
+    # Echo goes off before the prompt appears, so a token pasted the moment
+    # the prompt shows is not displayed, and comes back on even if interrupted.
+    trap 'stty echo; exit 130' INT TERM
+    stty -echo
     printf 'Room token for %s (input is hidden): ' "$3" >&2
-    stty -echo; read -r token; stty echo; printf '\n' >&2
+    read -r token
+    stty echo
+    trap - INT TERM
+    printf '\n' >&2
   fi
   case "$token" in "" | *[!A-Za-z0-9_-]*) echo "board: that does not look like a room token" >&2; exit 1 ;; esac
   # The token file must never be committed. The project's .gitignore normally
