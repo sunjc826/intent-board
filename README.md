@@ -112,7 +112,12 @@ teammate is working on, or make a design decision that contradicts theirs, tell 
 which teammate and what overlaps before you start, and let them decide.
 Otherwise carry on as normal. Touching the same files as a teammate is fine; mention it to
 your user only if you think it matters.
+Your own request has been announced on the board already; do not run tools/board claim for it.
 ```
+
+When nobody else is on the board, the agent still gets a two-line note saying
+so and that its request was announced. That way it can tell the hook ran, and
+does not announce the same request a second time by hand.
 
 The note is deliberately lax: it asks the agent to pause only for the same
 feature or a contradicting design, and it yields to whatever the user has
@@ -180,8 +185,8 @@ upgrade the scripts. What it does:
 | `tools/board`, `tools/board-hook.sh` | Copied from `tools/`, replacing older copies. |
 | `.codex/hooks.json` | Created from `samples/codex/`, or the board's hooks merged into the existing file. |
 | `.claude/settings.json` | Created from `samples/claude/`, or the board's hooks merged into the existing file. |
-| `AGENTS.md` | The section in `samples/AGENTS.snippet.md` appended, once. |
-| `CLAUDE.md` | Linked to `AGENTS.md` if absent; otherwise the same section appended, once. |
+| `AGENTS.md` | The section in `samples/AGENTS.snippet.md` appended, between marker comments; on a later run, replaced with the current text. |
+| `CLAUDE.md` | Linked to `AGENTS.md` if absent; otherwise given the same section, the same way. |
 | `.gitignore` | `.board.env` added. |
 
 Merging into an existing hook file keeps the project's other hooks and

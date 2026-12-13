@@ -13,8 +13,8 @@
 #       history. (Teammates who only have the project can run
 #       `tools/board join <board-url> <room>` in it instead.)
 #
-# Safe to run again: it updates the scripts and leaves everything else that
-# is already in place alone. It never commits, and it changes nothing outside
+# Safe to run again: it updates the scripts and its own section of the agent
+# instructions, and leaves everything else that is already in place alone. It never commits, and it changes nothing outside
 # <project-dir>.
 set -eu
 
@@ -97,15 +97,36 @@ install_hooks "$here/samples/claude/.claude/settings.json" .claude/settings.json
 
 # 3. Instructions for the agents. Codex reads AGENTS.md and Claude Code reads
 #    CLAUDE.md, so the section goes into both, unless one is a link to the other.
-marker='## Team coordination: the intent board'
+#    The section sits between two marker comments, and running this again
+#    replaces what is between them with the current text. (A section added
+#    before the markers existed is found by its heading instead.)
+heading='## Team coordination: the intent board'
 add_section() { # add_section <file in project>
   target=$root/$1
-  if [ -f "$target" ] && grep -qF "$marker" "$target"; then
-    say current "$1"
+  if [ ! -f "$target" ]; then
+    cp "$here/samples/AGENTS.snippet.md" "$target"
+    say added "$1"
+  elif grep -qF -e 'intent-board:start' -e "$heading" "$target"; then
+    awk -v snippet="$here/samples/AGENTS.snippet.md" -v heading="$heading" '
+      function emit(   line) { while ((getline line < snippet) > 0) print line; close(snippet) }
+      /<!-- intent-board:start/ { emit(); marked = 1; next }
+      /<!-- intent-board:end/   { marked = 0; next }
+      marked { next }
+      $0 == heading { emit(); legacy = 1; next }
+      legacy && /^## / { legacy = 0 }
+      legacy { next }
+      { print }' "$target" > "$target.new"
+    if cmp -s "$target" "$target.new"; then
+      rm "$target.new"
+      say current "$1"
+    else
+      mv "$target.new" "$target"
+      say updated "$1"
+    fi
   else
-    [ -f "$target" ] && { verb=extended; printf '\n' >> "$target"; } || verb=added
+    printf '\n' >> "$target"
     cat "$here/samples/AGENTS.snippet.md" >> "$target"
-    say "$verb" "$1"
+    say extended "$1"
   fi
 }
 add_section AGENTS.md

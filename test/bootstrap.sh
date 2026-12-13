@@ -53,6 +53,23 @@ check "the board hooks are merged in" test "$(count board-hook.sh .claude/settin
 check "merging twice adds nothing" test "$(count board-hook.sh .claude/settings.json)" -eq 3
 check "the section is not added twice" test "$(count 'Team coordination' AGENTS.md)" -eq 1
 
+# Upgrading the instructions: the board's section is replaced, the rest is kept.
+cd "$work/existing"
+sed -i.bak 's/tools\/board list/OUTDATED TEXT/' AGENTS.md && rm AGENTS.md.bak
+echo '## Our own later section' >> AGENTS.md
+"$here/bootstrap.sh" "$work/existing" > "$work/out4"
+check "an outdated section is reported as updated" grep -q 'updated   AGENTS.md' "$work/out4"
+check "the outdated text is gone" sh -c "! grep -q 'OUTDATED TEXT' AGENTS.md"
+check "content before the section is kept" grep -q '# Our rules' AGENTS.md
+check "content after the section is kept" grep -q '## Our own later section' AGENTS.md
+check "the section is still there once" test "$(count 'Team coordination' AGENTS.md)" -eq 1
+# A section from before the markers existed is found by its heading.
+printf '# Old project\n\n## Team coordination: the intent board\n\nold wording\n\n## Something else\nkeep me\n' > CLAUDE.md
+"$here/bootstrap.sh" "$work/existing" > /dev/null
+check "an unmarked old section is replaced" sh -c "! grep -q 'old wording' CLAUDE.md"
+check "what follows an unmarked old section is kept" grep -q 'keep me' CLAUDE.md
+check "the replacement carries the markers" grep -q 'intent-board:start' CLAUDE.md
+
 # Refusals.
 mkdir "$work/plain"
 check "a directory that is not a repository is refused" sh -c "! '$here/bootstrap.sh' '$work/plain'"

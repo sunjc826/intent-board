@@ -62,13 +62,15 @@ hook() { # hook <person> <event> <session> <prompt>
 }
 
 out=$(hook alice UserPromptSubmit s1 "add Google sign-in to the login page")
-check "first person sees an empty board" "x${out}x" "xx"
+check "an empty board still confirms the announcement" "$out" "Your request has been announced on the team board"
+check "an empty board says nobody else is on it" "$out" "No teammate has anything on the board"
 
 echo "// wip" >> "$work/alice/login.tsx"
 echo "junk" > "$work/alice/scratch.tmp"
 out=$(hook bob UserPromptSubmit s2 "rewrite the login page with magic links")
 check "second person sees the first person's intent" "$out" "alice [working now"
 check "the intent text is shown" "$out" "add Google sign-in"
+check "the reply tells the agent not to claim again" "$out" "do not run tools/board claim"
 absent "a person does not see their own entry" "$out" "magic links"
 
 out=$(hook alice Stop s1 "")

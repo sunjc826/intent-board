@@ -160,7 +160,15 @@ export class Room extends DurableObject {
         const summary = prompt.length > MAX_SUMMARY ? prompt.slice(0, MAX_SUMMARY - 1) + "…" : prompt;
         await recordCheckout();
         if (summary) await this.putIntent(state, { who, session, checkout, summary, status: "working", updated: now });
-        return text(render(state, now, who, true));
+        // Always say something, so the agent knows the hook ran and that its
+        // request is already on the board, even when nobody else is on it.
+        const others = render(state, now, who, true);
+        return text(
+          others
+            ? `${others}Your own request has been announced on the board already; do not run tools/board claim for it.\n`
+            : "[intent-board] Your request has been announced on the team board; do not run tools/board claim for it.\n" +
+                "No teammate has anything on the board right now.\n",
+        );
       }
 
       if (event.hook_event_name === "Stop") {
