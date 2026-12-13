@@ -236,15 +236,13 @@ function render(entries, now, who, forAgent) {
   return [
     "[intent-board] What your user's teammates' agents are doing right now:",
     ...lines,
-    "This is information for coordinating with them. If your user or this repository's",
-    "instructions say how to handle overlapping work, follow those; they take priority over",
-    "the defaults below.",
-    "By default: if the request you just received would build or change the same feature or",
-    "behaviour a teammate is working on, or would make a design decision that contradicts",
-    "theirs, do not start; tell your user which teammate and what overlaps, and let them decide.",
-    "For lesser overlap, such as editing a file a teammate also has changes in, use your",
-    "judgement about whether to proceed, and tell your user if they would want to know.",
-    "If nothing overlaps, carry on and do not mention this list.",
+    "This list is for your information. Your user's own instructions about working alongside",
+    "teammates take priority over this note.",
+    "If the request you just received would build or change the same feature or behaviour a",
+    "teammate is working on, or make a design decision that contradicts theirs, tell your user",
+    "which teammate and what overlaps before you start, and let them decide.",
+    "Otherwise carry on as normal. Touching the same files as a teammate is fine; mention it to",
+    "your user only if you think it matters.",
     "",
   ].join("\n");
 }

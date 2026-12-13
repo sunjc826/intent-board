@@ -12,8 +12,7 @@ tells each agent what the others are doing *before* it starts:
 2. The board replies with what everyone else's agent is working on, and the
    harness adds that reply to the agent's context.
 3. If the new request clashes with someone else's work, the agent stops and
-   tells its user. Otherwise it carries on. What counts as a clash is the
-   team's to define.
+   tells its user. Otherwise it carries on.
 4. When the agent finishes a turn, the entry is marked finished and lists the
    files that still have uncommitted changes.
 
@@ -28,20 +27,18 @@ shell script that calls `curl`, committed to the team's own repository.
     files: src/auth/session.ts, src/pages/login.tsx
 - bob [finished, changes not committed yet, 14m ago]: move the score table to its own module
     files: src/db/schema.ts
-This is information for coordinating with them. If your user or this repository's
-instructions say how to handle overlapping work, follow those; they take priority over
-the defaults below.
-By default: if the request you just received would build or change the same feature or
-behaviour a teammate is working on, or would make a design decision that contradicts
-theirs, do not start; tell your user which teammate and what overlaps, and let them decide.
-For lesser overlap, such as editing a file a teammate also has changes in, use your
-judgement about whether to proceed, and tell your user if they would want to know.
-If nothing overlaps, carry on and do not mention this list.
+This list is for your information. Your user's own instructions about working alongside
+teammates take priority over this note.
+If the request you just received would build or change the same feature or behaviour a
+teammate is working on, or make a design decision that contradicts theirs, tell your user
+which teammate and what overlaps before you start, and let them decide.
+Otherwise carry on as normal. Touching the same files as a teammate is fine; mention it to
+your user only if you think it matters.
 ```
 
-The board's defaults are deliberately loose. A team sets its own rules in the
-policy section of `samples/AGENTS.snippet.md`, which the board's text tells
-the agent to put first.
+The note is deliberately lax: it asks the agent to pause only for the same
+feature or a contradicting design, and it yields to whatever the user has
+told their agent.
 
 ## Deploy the board (one person, once)
 
