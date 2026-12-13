@@ -12,12 +12,13 @@ import { DurableObject } from "cloudflare:workers";
 import { dashboardResponse } from "./dashboard.js";
 
 const WORKING_TTL = 45 * 60_000; // a "working" entry with no update for this long is dropped
-const IDLE_DIRTY_TTL = 4 * 60 * 60_000; // finished, but still has uncommitted files
-const IDLE_CLEAN_TTL = 10 * 60_000; // finished and nothing uncommitted
+const IDLE_DIRTY_TTL = 4 * 60 * 60_000; // finished, but has uncommitted files or unpushed commits
+const IDLE_CLEAN_TTL = 10 * 60_000; // finished, and everything is pushed
 const MAX_BODY = 64 * 1024;
 const MAX_SUMMARY = 400;
 const MAX_FILES = 40;
 const MAX_ENTRIES = 60;
+const MAX_COMMITS = 20;
 
 const text = (body, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -99,11 +100,6 @@ export class Room extends DurableObject {
     if (!tokenHash) return text(`no such room: ${room}\n`, 404);
 
     const who = clean(request.headers.get("x-board-who"), 40);
-    const files = (request.headers.get("x-board-files") || "")
-      .split(",")
-      .map((f) => clean(f, 200))
-      .filter(Boolean)
-      .slice(0, MAX_FILES);
     const now = Date.now();
     const entries = await this.load(now);
 
@@ -123,19 +119,28 @@ export class Room extends DurableObject {
       return text(`released ${mine.length} entr${mine.length === 1 ? "y" : "ies"}\n`);
     }
 
-    if (action === "claim" && request.method === "POST") {
-      const summary = clean((await request.text()).slice(0, MAX_BODY), MAX_SUMMARY);
+    if (request.method !== "POST") return text("method not allowed\n", 405);
+    const input = await readInput(request);
+    if (!input) return text("malformed request body\n", 400);
+    const git = input.git;
+
+    if (action === "claim") {
+      const summary = clean(input.body, MAX_BODY);
       if (!summary) return text("empty summary\n", 400);
+      // A claim is written on purpose, so it is refused rather than cut short.
+      if (summary.length > MAX_SUMMARY) {
+        return text(`summary is ${summary.length} characters; the limit is ${MAX_SUMMARY}\n`, 400);
+      }
       const session = clean(request.headers.get("x-board-session"), 64) || "manual";
-      await this.save(entries, { who, session, summary, files, status: "working", updated: now });
+      await this.save(entries, { who, session, summary, ...git, status: "working", updated: now });
       const others = render(entries, now, who, true);
       return text(`claimed.\n${others}`);
     }
 
-    if (action === "hook" && request.method === "POST") {
+    if (action === "hook") {
       let event;
       try {
-        event = JSON.parse(await request.text());
+        event = JSON.parse(input.body);
       } catch {
         event = null;
       }
@@ -144,9 +149,11 @@ export class Room extends DurableObject {
       const key = entryKey(who, session);
 
       if (event.hook_event_name === "UserPromptSubmit") {
-        const summary = clean(event.prompt, MAX_SUMMARY);
+        // A prompt is not written for the board, so it is cut, and marked as cut.
+        const prompt = clean(event.prompt, MAX_BODY);
+        const summary = prompt.length > MAX_SUMMARY ? prompt.slice(0, MAX_SUMMARY - 1) + "…" : prompt;
         if (summary) {
-          await this.save(entries, { who, session, summary, files, status: "working", updated: now });
+          await this.save(entries, { who, session, summary, ...git, status: "working", updated: now });
         }
         return text(render(entries, now, who, true));
       }
@@ -154,7 +161,7 @@ export class Room extends DurableObject {
       if (event.hook_event_name === "Stop") {
         const entry = entries.get(key);
         if (entry) {
-          await this.save(entries, { ...entry, files, status: "idle", updated: now });
+          await this.save(entries, { ...entry, ...git, status: "idle", updated: now });
         }
         return text(""); // Stop hooks must not print plain text
       }
@@ -162,7 +169,7 @@ export class Room extends DurableObject {
       return text("");
     }
 
-    return text("method not allowed\n", 405);
+    return text("not found\n", 404);
   }
 
   // Admin operations on the room itself. The worker has already checked the
@@ -187,8 +194,7 @@ export class Room extends DurableObject {
     const entries = new Map();
     const expired = [];
     for (const [key, entry] of stored) {
-      const ttl =
-        entry.status === "working" ? WORKING_TTL : entry.files.length ? IDLE_DIRTY_TTL : IDLE_CLEAN_TTL;
+      const ttl = entry.status === "working" ? WORKING_TTL : hasLocalWork(entry) ? IDLE_DIRTY_TTL : IDLE_CLEAN_TTL;
       if (now - entry.updated > ttl) expired.push(key);
       else entries.set(key, entry);
     }
@@ -209,6 +215,53 @@ export class Room extends DurableObject {
   }
 }
 
+const lines = (value, maxItems, maxLength) =>
+  String(value ?? "")
+    .split("\n")
+    .map((line) => clean(line, maxLength))
+    .filter(Boolean)
+    .slice(0, maxItems);
+
+// Read a hook or claim request. The current client sends a multipart form:
+// "body" (the hook's JSON payload, or the claim text) plus the state of the
+// sender's checkout. The original client sent the body bare and the
+// uncommitted files in a header; that still works.
+async function readInput(request) {
+  const type = request.headers.get("content-type") || "";
+  if (!type.startsWith("multipart/form-data")) {
+    const files = (request.headers.get("x-board-files") || "").split(",").join("\n");
+    return {
+      body: (await request.text()).slice(0, MAX_BODY),
+      git: { files: lines(files, MAX_FILES, 200), commits: [], commitFiles: [], base: "" },
+    };
+  }
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return null;
+  }
+  const field = (name) => (typeof form.get(name) === "string" ? form.get(name) : "");
+  return {
+    body: field("body").slice(0, MAX_BODY),
+    git: {
+      // Files with uncommitted changes.
+      files: lines(field("files"), MAX_FILES, 200),
+      // Commits that are not on the upstream tracking branch, newest first: "<hash> <subject>".
+      commits: lines(field("commits"), MAX_COMMITS, 160),
+      // Files those commits change.
+      commitFiles: lines(field("commit_files"), MAX_FILES, 200),
+      // Where the upstream tracking branch was at the last fetch: "<branch> <hash> <subject>".
+      base: clean(field("base"), 240),
+    },
+  };
+}
+
+// Entries stored before commits were tracked have no such fields.
+const commitsOf = (e) => e.commits ?? [];
+const commitFilesOf = (e) => e.commitFiles ?? [];
+const hasLocalWork = (e) => e.files.length > 0 || commitsOf(e).length > 0;
+
 const entryKey = (who, session) => `e:${who}:${session}`;
 
 function age(ms) {
@@ -226,22 +279,27 @@ function render(entries, now, who, forAgent) {
     .sort((a, b) => b.updated - a.updated);
   if (!rows.length) return "";
 
-  const lines = rows.map((e) => {
-    const state =
-      e.status === "working"
-        ? "working now"
-        : e.files.length
-          ? "finished, changes not committed yet"
-          : "finished";
-    const fileList = e.files.length ? `\n    files: ${e.files.join(", ")}` : "";
+  const out = rows.map((e) => {
+    const commits = commitsOf(e);
+    const local = [];
+    if (e.files.length) local.push("uncommitted changes");
+    if (commits.length) local.push(`${commits.length} commit${commits.length === 1 ? "" : "s"} not pushed`);
+    const state = [e.status === "working" ? "working now" : "finished", ...local].join(", ");
     const you = !forAgent && e.who === who ? " (you)" : "";
-    return `- ${e.who}${you} [${state}, ${age(now - e.updated)}]: ${e.summary}${fileList}`;
+    const detail = [];
+    if (e.files.length) detail.push(`    uncommitted files: ${e.files.join(", ")}`);
+    if (commits.length) {
+      detail.push("    commits not pushed:", ...commits.map((c) => `      ${c}`));
+      if (commitFilesOf(e).length) detail.push(`    files in those commits: ${commitFilesOf(e).join(", ")}`);
+    }
+    if (e.base && hasLocalWork(e)) detail.push(`    based on: ${e.base}`);
+    return [`- ${e.who}${you} [${state}, ${age(now - e.updated)}]: ${e.summary}`, ...detail].join("\n");
   });
 
-  if (!forAgent) return lines.join("\n") + "\n";
+  if (!forAgent) return out.join("\n") + "\n";
   return [
     "[intent-board] What your user's teammates' agents are doing right now:",
-    ...lines,
+    ...out,
     "This list is for your information. Your user's own instructions about working alongside",
     "teammates take priority over this note.",
     "If the request you just received would build or change the same feature or behaviour a",

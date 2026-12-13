@@ -44,7 +44,7 @@ const page = (nonce) => `<!doctype html>
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
     font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 64px; }
   h1 { font-size: 20px; margin: 0 0 4px; }
   .sub { color: var(--muted); margin: 0 0 24px; }
   form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end;
@@ -61,7 +61,7 @@ const page = (nonce) => `<!doctype html>
   .bar label { display: flex; flex: none; align-items: center; gap: 6px; }
   .error { color: var(--error); }
   .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
-  table { border-collapse: collapse; width: 100%; min-width: 640px; }
+  table { border-collapse: collapse; width: 100%; min-width: 900px; }
   th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
   tr:last-child td { border-bottom: 0; }
   th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -73,6 +73,8 @@ const page = (nonce) => `<!doctype html>
     overflow-wrap: anywhere; }
   .files { min-width: 210px; }
   .files div { color: var(--text); }
+  .files span { display: block; }
+  .files .base { margin-top: 4px; }
   .empty { padding: 28px; text-align: center; color: var(--muted); }
   [hidden] { display: none !important; }
 </style>
@@ -95,7 +97,7 @@ const page = (nonce) => `<!doctype html>
 
   <div class="scroll" id="result" hidden>
     <table>
-      <thead><tr><th>Who</th><th>State</th><th>Updated</th><th>Summary</th><th>Uncommitted files</th><th>Session</th></tr></thead>
+      <thead><tr><th>Who</th><th>State</th><th>Updated</th><th>Summary</th><th>Uncommitted files</th><th>Commits not pushed</th><th>Session</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="empty" id="empty" hidden>The board is empty.</div>
@@ -126,8 +128,10 @@ const page = (nonce) => `<!doctype html>
     for (const e of data.entries) {
       const row = rows.insertRow();
       cell(row, e.who, "who");
-      const kind = e.status === "working" ? "working" : e.files.length ? "dirty" : "done";
-      const label = { working: "Working now", dirty: "Finished, not committed", done: "Finished" }[kind];
+      const commits = e.commits || [];
+      const local = e.files.length > 0 || commits.length > 0;
+      const kind = e.status === "working" ? "working" : local ? "dirty" : "done";
+      const label = { working: "Working now", dirty: "Finished, not pushed", done: "Finished" }[kind];
       cell(row, label, "state " + kind);
       const when = cell(row, age(data.now - e.updated), "when");
       when.title = new Date(e.updated).toLocaleString();
@@ -135,6 +139,17 @@ const page = (nonce) => `<!doctype html>
       const files = cell(row, "", "files");
       if (e.files.length) for (const f of e.files) files.appendChild(document.createElement("div")).textContent = f;
       else files.textContent = "none";
+      const pending = cell(row, "", "files");
+      if (commits.length) {
+        for (const c of commits) pending.appendChild(document.createElement("div")).textContent = c;
+        const changed = e.commitFiles || [];
+        if (changed.length) pending.appendChild(document.createElement("span")).textContent = "files: " + changed.join(", ");
+      } else pending.textContent = "none";
+      if (e.base && local) {
+        const base = pending.appendChild(document.createElement("span"));
+        base.textContent = "based on " + e.base;
+        base.className = "base";
+      }
       cell(row, e.session, "session");
     }
     $("result").hidden = false;

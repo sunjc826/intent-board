@@ -13,8 +13,9 @@ tells each agent what the others are doing *before* it starts:
    harness adds that reply to the agent's context.
 3. If the new request clashes with someone else's work, the agent stops and
    tells its user. Otherwise it carries on.
-4. When the agent finishes a turn, the entry is marked finished and lists the
-   files that still have uncommitted changes.
+4. When the agent finishes a turn, the entry is marked finished and lists
+   what teammates cannot see on the remote yet: files with uncommitted
+   changes and commits that have not been pushed.
 
 Nobody installs anything. The server is one Cloudflare Worker; the client is a
 shell script that calls `curl`, committed to the team's own repository.
@@ -23,10 +24,15 @@ shell script that calls `curl`, committed to the team's own repository.
 
 ```
 [intent-board] What your user's teammates' agents are doing right now:
-- alice [working now, 2m ago]: add Google sign-in to the login page
-    files: src/auth/session.ts, src/pages/login.tsx
-- bob [finished, changes not committed yet, 14m ago]: move the score table to its own module
-    files: src/db/schema.ts
+- alice [working now, uncommitted changes, 2m ago]: add Google sign-in to the login page
+    uncommitted files: src/auth/session.ts, src/pages/login.tsx
+    based on: origin/main 77aa001 Initial project
+- bob [finished, 2 commits not pushed, 14m ago]: move the score table to its own module
+    commits not pushed:
+      9f8e7d6 Move score table to scores.ts
+      1a2b3c4 Extract schema helpers
+    files in those commits: src/db/schema.ts, src/db/scores.ts
+    based on: origin/main 4c1d9e2 Add leaderboard page
 This list is for your information. Your user's own instructions about working alongside
 teammates take priority over this note.
 If the request you just received would build or change the same feature or behaviour a
@@ -129,25 +135,44 @@ tools/board claim "rewriting the leaderboard query"
 tools/board done
 ```
 
+A claim is limited to 400 characters. A longer one is refused, by the script
+and by the board, and nothing is posted; it is never shortened silently.
+
 ## Dashboard
 
 Open `/dashboard` on the board's URL, enter a room name and its token, and
 the page lists the room's entries: who, state, age, summary, uncommitted
-files and session id. It is read-only and refreshes every 10 seconds while
+files, unpushed commits and session id. It is read-only and refreshes every 10 seconds while
 the tab is visible. The token is kept in the page's memory only and is sent
 in a request header, never in the URL. The admin token works here too.
 
 ## What is sent
 
-The hook sends the harness's hook payload to your board: the prompt text, the
-session id, the working directory and transcript path. The board keeps the
-first 400 characters of the prompt, your name, and the names of files with
-uncommitted changes; it discards the rest. Teammates see what it keeps, so do
-not paste secrets into prompts while the hook is on.
+The hook sends two things to your board.
+
+The harness's hook payload: the prompt text, the session id, the working
+directory and transcript path. The board keeps your name, the session id and
+the first 400 characters of the prompt (a longer prompt ends in "…"), and
+discards the rest.
+
+The state of your checkout, read with git:
+
+- the names of files with uncommitted changes (up to 40);
+- the commits on your branch that are not on its upstream tracking branch, as
+  short hash and subject line (up to 20), and the names of the files they
+  change;
+- the name of the upstream tracking branch and the commit it pointed to at
+  your last fetch. That branch can itself be behind the remote, so this tells
+  teammates what your work is based on. A branch with no upstream reports the
+  commits that are on no remote branch.
+
+No file contents, diffs, commit bodies or author details are sent. Teammates
+see everything the board keeps, so do not paste secrets into prompts while
+the hook is on.
 
 Entries expire by themselves: 45 minutes for work in progress with no new
-prompt, 4 hours for finished work that still has uncommitted files, 10
-minutes for finished work with a clean tree.
+prompt, 4 hours for finished work with uncommitted files or unpushed commits,
+10 minutes for finished work that is fully pushed.
 
 ## API
 
@@ -160,8 +185,8 @@ room that does not exist answers a room token exactly like a wrong token does.
 |---|---|
 | `GET /r/<room>/intents` | Everyone's entries. With `Accept: application/json`, the raw entries as JSON. |
 | `GET /dashboard` | The dashboard page. Needs no token; holds no data. |
-| `POST /r/<room>/hook` | Body: a `UserPromptSubmit` or `Stop` hook payload. Headers: `X-Board-Who`, optional `X-Board-Files` (comma-separated). Replies with the other people's entries. |
-| `POST /r/<room>/claim` | Body: a one-line description. Same headers. |
+| `POST /r/<room>/hook` | Multipart form. `body`: a `UserPromptSubmit` or `Stop` hook payload. Optional, one item per line: `files`, `commits`, `commit_files`; and `base`. Header: `X-Board-Who`. Replies with the other people's entries. |
+| `POST /r/<room>/claim` | Same form, with `body` holding a description of at most 400 characters. |
 | `DELETE /r/<room>/intents` | Remove the entries of `X-Board-Who`. |
 | `PUT /r/<room>` | Admin. Create the room, or rotate its token if it exists. Replies with the new token. |
 | `DELETE /r/<room>` | Admin. Delete the room and its entries. |

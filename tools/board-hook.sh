@@ -14,17 +14,33 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 who=${BOARD_WHO:-$(git config user.name 2>/dev/null)}
 who=${who:-$(id -un)}
 
-# Files with uncommitted changes, so teammates can see what is in flight.
-files=$(git -C "$root" status --porcelain 2>/dev/null | cut -c4- | head -n 40 | tr '\n' ',' | tr -d '\r"')
+# State of this checkout that teammates cannot see on the remote yet:
+# uncommitted files, commits that are not on the upstream tracking branch, the
+# files those commits change, and where that tracking branch was at the last
+# fetch (it may itself be behind the remote).
+files=$(git -C "$root" status --porcelain 2>/dev/null | cut -c4- | head -n 40 | tr -d '\r"')
+upstream=$(git -C "$root" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)
+if [ -n "$upstream" ]; then
+  commits=$(git -C "$root" log --format='%h %s' -n 20 "$upstream..HEAD" 2>/dev/null)
+  commit_files=$(git -C "$root" diff --name-only "$upstream...HEAD" 2>/dev/null | head -n 40)
+  base="$upstream $(git -C "$root" log -1 --format='%h %s' "$upstream" 2>/dev/null)"
+else
+  # No upstream: report the commits that are on no remote branch at all.
+  commits=$(git -C "$root" log --format='%h %s' -n 20 HEAD --not --remotes 2>/dev/null)
+  commit_files=$(git -C "$root" log --format= --name-only -n 20 HEAD --not --remotes 2>/dev/null | sort -u | head -n 40)
+  base="$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null) has no upstream branch"
+fi
 
 reply=$(curl --silent --show-error --max-time 5 \
   --write-out '\n%{http_code}' \
-  --request POST "$BOARD_URL/r/$BOARD_ROOM/hook" \
   --header "Authorization: Bearer $BOARD_TOKEN" \
   --header "X-Board-Who: $who" \
-  --header "X-Board-Files: $files" \
-  --header "Content-Type: application/json" \
-  --data-binary @- 2>&1) || {
+  --form 'body=<-' \
+  --form-string "files=$files" \
+  --form-string "commits=$commits" \
+  --form-string "commit_files=$commit_files" \
+  --form-string "base=$base" \
+  "$BOARD_URL/r/$BOARD_ROOM/hook" 2>&1) || {
   echo "intent-board: could not reach the board at $BOARD_URL; teammates' work is not being checked" >&2
   exit 1
 }

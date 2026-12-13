@@ -35,14 +35,19 @@ check "admin creates a room" "$out" "created room $room"
 token=$(printf '%s\n' "$out" | sed -n 's/^token: //p')
 other=$(admin create "$room-other" | sed -n 's/^token: //p')
 
-# Two clones of one project, one per person.
+# One shared remote and two clones of it, one per person.
+git init -q --bare -b main "$work/origin.git"
+mkdir -p "$work/seed/tools"
+cp "$here/tools/board-hook.sh" "$here/tools/board" "$work/seed/tools/"
+echo .board.env > "$work/seed/.gitignore"
+git -C "$work/seed" init -q -b main
+git -C "$work/seed" add -A
+git -C "$work/seed" -c user.name=seed -c user.email=seed@example.invalid commit -q -m "initial project"
+git -C "$work/seed" push -q "$work/origin.git" main
 for person in alice bob; do
-  mkdir -p "$work/$person/tools"
-  cp "$here/tools/board-hook.sh" "$here/tools/board" "$work/$person/tools/"
-  git -C "$work/$person" init -q
+  git clone -q "$work/origin.git" "$work/$person"
   git -C "$work/$person" config user.name "$person"
   git -C "$work/$person" config user.email "$person@example.invalid"
-  git -C "$work/$person" commit -q --allow-empty -m init
   cat > "$work/$person/.board.env" <<EOF
 BOARD_URL=http://127.0.0.1:8799
 BOARD_TOKEN=$token
@@ -68,8 +73,59 @@ out=$(hook alice Stop s1 "")
 check "Stop prints nothing" "x${out}x" "xx"
 
 out=$(hook bob UserPromptSubmit s2 "also add a logout button")
-check "finished work shows uncommitted files" "$out" "changes not committed yet"
-check "uncommitted file is listed" "$out" "login.tsx"
+check "finished work shows uncommitted changes" "$out" "alice [finished, uncommitted changes"
+check "uncommitted file is listed" "$out" "uncommitted files: login.tsx"
+check "the upstream position is shown" "$out" "based on: origin/main"
+check "the upstream commit is named" "$out" "initial project"
+absent "nothing is reported as unpushed yet" "$out" "not pushed"
+
+# alice commits without pushing: the file list alone would now look clean.
+git -C "$work/alice" add login.tsx
+git -C "$work/alice" commit -q -m "Add Google sign-in button"
+hook alice Stop s1 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "an unpushed commit is reported" "$out" "alice [finished, 1 commit not pushed"
+check "the unpushed commit's subject is listed" "$out" "Add Google sign-in button"
+check "the files in unpushed commits are listed" "$out" "files in those commits: login.tsx"
+absent "committed files are no longer listed as uncommitted" "$out" "uncommitted files"
+
+# After a push there is nothing local left to report.
+git -C "$work/alice" push -q origin main
+hook alice Stop s1 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "pushed work is reported as finished only" "$out" "alice [finished, just now]"
+absent "pushed work lists no commits" "$out" "not pushed"
+
+# A branch with no upstream reports the commits that are on no remote.
+git -C "$work/alice" checkout -q -b feature
+echo "// more" >> "$work/alice/login.tsx"
+git -C "$work/alice" commit -q -am "Try a popup flow"
+hook alice Stop s1 "" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "a branch without upstream reports its commits" "$out" "Try a popup flow"
+check "a branch without upstream says so" "$out" "feature has no upstream branch"
+
+# A prompt longer than the limit is cut, and visibly so.
+long=$(printf 'x%.0s' $(seq 1 450))
+hook alice UserPromptSubmit s9 "$long" > /dev/null
+out=$(hook bob UserPromptSubmit s2 "and a logout button")
+check "a long prompt is marked as cut" "$out" "xxx…"
+
+# A claim longer than the limit is refused, by the wrapper and by the server.
+out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board claim "$long" 2>&1 && echo "exit=0" || echo "exit=$?")
+check "the wrapper refuses a long claim" "$out" "450 characters; the limit is 400"
+check "a refused claim exits non-zero" "$out" "exit=1"
+code=$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -H "Authorization: Bearer $token" \
+  -H 'X-Board-Who: alice' --form-string "body=$long" "$url/r/$room/claim")
+check "the server refuses a long claim" "$code" "400"
+
+# The first version of the client (bare JSON body, files in a header) still works.
+code=$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"old","prompt":"old client"}' | curl -s -o /dev/null \
+  -w '%{http_code}' --noproxy '*' -X POST -H "Authorization: Bearer $token" -H 'X-Board-Who: dave' \
+  -H 'X-Board-Files: a.txt,b.txt' --data-binary @- "$url/r/$room/hook")
+check "the old client format is accepted" "$code" "200"
+out=$(cd "$work/bob" && NO_PROXY=127.0.0.1 tools/board list)
+check "the old client's files are recorded" "$out" "uncommitted files: a.txt, b.txt"
 
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board list)
 check "list shows both people" "$out" "bob [working now"
@@ -79,7 +135,7 @@ out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board claim "pairing with bob
 check "claim confirms" "$out" "claimed."
 
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board done)
-check "done releases entries" "$out" "released 2 entries"
+check "done releases entries" "$out" "released 3 entries"
 
 check "wrong token is refused" "$(status wrong-token-000 "/r/$room/intents")" "401"
 check "another room's token is refused" "$(status "$other" "/r/$room/intents")" "401"
