@@ -129,7 +129,9 @@ tools/board join https://intent-board.YOUR-SUBDOMAIN.workers.dev our-hackathon-t
 ```
 
 It asks for the room token without showing it, writes `.board.env`
-(readable only by you) and checks that the board accepts it. The token is
+(readable only by you) and checks that the board accepts it. If the
+project's `.gitignore` does not already cover `.board.env`, it ignores the
+file for your clone alone, in `.git/info/exclude`. The token is
 never given on the command line, where it would be saved in shell history;
 to script it, set `BOARD_TOKEN` in the environment instead. Writing
 `.board.env` by hand from `samples/board.env.example` works too. The next

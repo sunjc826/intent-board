@@ -34,8 +34,19 @@ if [ "$1" = join ]; then
     stty -echo; read -r token; stty echo; printf '\n' >&2
   fi
   case "$token" in "" | *[!A-Za-z0-9_-]*) echo "board: that does not look like a room token" >&2; exit 1 ;; esac
-  git -C "$root" check-ignore -q .board.env || {
-    echo "board: .board.env is not ignored by git in this repository; add it to .gitignore first" >&2; exit 1; }
+  # The token file must never be committed. The project's .gitignore normally
+  # covers it (bootstrap.sh adds the rule). If it does not, ignore the file
+  # for this clone only, in .git/info/exclude, which is not a tracked file, so
+  # joining never leaves a change to commit.
+  if ! git -C "$root" check-ignore -q .board.env; then
+    exclude=$(git -C "$root" rev-parse --git-path info/exclude)
+    case "$exclude" in /*) ;; *) exclude=$root/$exclude ;; esac
+    mkdir -p "$(dirname "$exclude")"
+    echo '.board.env' >> "$exclude"
+    git -C "$root" check-ignore -q .board.env || {
+      echo "board: could not make git ignore .board.env; add it to .gitignore and try again" >&2; exit 1; }
+    echo "board: .board.env was not ignored by this project; ignored it for this clone in .git/info/exclude" >&2
+  fi
   (umask 077; printf 'BOARD_URL=%s\nBOARD_TOKEN=%s\nBOARD_ROOM=%s\n' "${2%/}" "$token" "$3" > "$root/.board.env")
   unset BOARD_URL BOARD_TOKEN BOARD_ROOM BOARD_WHO token
   . "$root/.board.env"

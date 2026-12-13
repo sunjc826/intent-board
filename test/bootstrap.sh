@@ -69,4 +69,14 @@ check "join reports a board it cannot reach" sh -c "printf '%s' '$out' | grep -q
 check "join without a token or a terminal is refused" sh -c "! tools/board join http://127.0.0.1:1 demo < /dev/null"
 check "join refuses a bad room name" sh -c "! BOARD_TOKEN=x tools/board join http://127.0.0.1:1 'bad room'"
 
+# A project set up without the .gitignore rule: join ignores the file locally.
+git init -q "$work/bare"
+mkdir "$work/bare/tools"
+cp "$here/tools/board" "$work/bare/tools/"
+cd "$work/bare"
+BOARD_TOKEN=test-token-123 tools/board join http://127.0.0.1:1 demo > /dev/null 2>&1 || true
+check "join makes git ignore .board.env by itself" git check-ignore -q .board.env
+check "it does so without touching a tracked file" test ! -e .gitignore
+check "the token file does not show up as untracked" sh -c "! git status --porcelain | grep -q board.env"
+
 exit $fail
