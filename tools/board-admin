@@ -1,0 +1,26 @@
+#!/bin/sh
+# Room administration for whoever runs the deployment. Team members do not
+# need this file.
+#
+#   board-admin create <room>   create a room and print its token
+#   board-admin rotate <room>   replace the room's token; the old one stops working
+#   board-admin delete <room>   delete the room and everything in it
+#
+# Needs BOARD_URL and BOARD_ADMIN_TOKEN in the environment.
+
+if [ -z "$BOARD_URL" ] || [ -z "$BOARD_ADMIN_TOKEN" ]; then
+  echo "board-admin: set BOARD_URL and BOARD_ADMIN_TOKEN in the environment" >&2
+  exit 1
+fi
+[ -n "$2" ] || { echo "usage: board-admin create|rotate|delete <room>" >&2; exit 1; }
+
+call() {
+  curl --silent --show-error --fail-with-body --max-time 10 \
+    --header "Authorization: Bearer $BOARD_ADMIN_TOKEN" "$@"
+}
+
+case "$1" in
+  create | rotate) call --request PUT "$BOARD_URL/r/$2" ;;
+  delete) call --request DELETE "$BOARD_URL/r/$2" ;;
+  *) echo "usage: board-admin create|rotate|delete <room>" >&2; exit 1 ;;
+esac

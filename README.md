@@ -39,17 +39,42 @@ Needs a Cloudflare account; the free plan is enough.
 cd worker
 pnpm install
 node_modules/.bin/wrangler login
-node_modules/.bin/wrangler secret put BOARD_TOKEN   # any long random string; this is the team's shared token
 node_modules/.bin/wrangler deploy
+node_modules/.bin/wrangler secret put ADMIN_TOKEN   # any long random string; keep it to yourself
 ```
+
+Until `ADMIN_TOKEN` is set, the board refuses every request.
 
 pnpm may report that it ignored the build scripts of `esbuild` and `workerd`.
 Wrangler ran without them when this was tested; approve them or not as you
 prefer.
 
-`wrangler deploy` prints the URL. Share the URL and the token with the team
-privately. Anyone holding the token can read and write every room on your
-deployment.
+`wrangler deploy` prints the URL.
+
+## Rooms and tokens
+
+There are two kinds of token:
+
+- The **admin token** belongs to whoever runs the deployment. It creates,
+  rotates and deletes rooms, and can read and write any room. Nothing can be
+  created without it.
+- Each **room token** works in its own room only. This is what a team shares.
+
+```bash
+export BOARD_URL=https://intent-board.YOUR-SUBDOMAIN.workers.dev
+export BOARD_ADMIN_TOKEN=...          # the value you gave wrangler
+tools/board-admin create our-hackathon-team   # prints the room token, once
+tools/board-admin rotate our-hackathon-team   # new token; the old one stops working, entries stay
+tools/board-admin delete our-hackathon-team
+```
+
+The board stores only a hash of each room token, so a lost token cannot be
+read back; rotate the room instead. To change the admin token, run
+`wrangler secret put ADMIN_TOKEN` again; room tokens are not affected. Hand
+the admin token to someone else only if they should be able to create and
+delete rooms.
+
+Share the URL, the room name and the room token with the team privately.
 
 ## Add it to a project (one person, once per repository)
 
@@ -67,7 +92,7 @@ Add `.board.env` to the project's `.gitignore`.
 ## Join (each person)
 
 Copy `samples/board.env.example` to `.board.env` in the project root and fill
-in the URL, token and room. That is all; the next prompt is announced.
+in the URL, the room and the room token. That is all; the next prompt is announced.
 
 - **Codex** only loads a project's `.codex/hooks.json` once the project is
   trusted (`codex --trust`, or accept the trust prompt).
@@ -103,8 +128,10 @@ minutes for finished work with a clean tree.
 
 ## API
 
-All requests need `Authorization: Bearer <token>`. `<room>` is any name made
-of letters, digits, `-` and `_`. Responses are plain text.
+All requests need `Authorization: Bearer <token>`: the room's token or the
+admin token for the first four, the admin token for the last two. `<room>` is
+any name made of letters, digits, `-` and `_`. Responses are plain text. A
+room that does not exist answers a room token exactly like a wrong token does.
 
 | Request | Purpose |
 |---|---|
@@ -112,6 +139,8 @@ of letters, digits, `-` and `_`. Responses are plain text.
 | `POST /r/<room>/hook` | Body: a `UserPromptSubmit` or `Stop` hook payload. Headers: `X-Board-Who`, optional `X-Board-Files` (comma-separated). Replies with the other people's entries. |
 | `POST /r/<room>/claim` | Body: a one-line description. Same headers. |
 | `DELETE /r/<room>/intents` | Remove the entries of `X-Board-Who`. |
+| `PUT /r/<room>` | Admin. Create the room, or rotate its token if it exists. Replies with the new token. |
+| `DELETE /r/<room>` | Admin. Delete the room and its entries. |
 
 ## Limits
 
@@ -119,12 +148,17 @@ of letters, digits, `-` and `_`. Responses are plain text.
   ignores it. Two people whose ideas conflict still have to talk.
 - An agent only sees the board when a prompt is submitted, not while it is in
   the middle of a long task.
-- `X-Board-Who` is self-declared. The token is the only access control.
+- `X-Board-Who` is self-declared. Inside a room, the room token is the only
+  access control: anyone holding it can post under any name.
+- There is no list of rooms; keep track of the ones you create.
+- Requests with a wrong token are refused, but each still counts against the
+  Cloudflare account's request quota. If that matters, add a rate-limiting
+  rule in Cloudflare.
 
 ## Test locally
 
 ```bash
-cd worker && pnpm install && node_modules/.bin/wrangler dev --port 8799 --var BOARD_TOKEN:dev-token
+cd worker && pnpm install && node_modules/.bin/wrangler dev --port 8799 --var ADMIN_TOKEN:dev-admin-token
 ```
 
 ```bash

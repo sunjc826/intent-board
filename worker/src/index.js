@@ -4,6 +4,9 @@
 //
 // One Durable Object per room holds that room's entries. Everything is plain
 // text in and plain text out, so a client needs nothing but curl.
+//
+// Access: the deployment has one ADMIN_TOKEN, which creates rooms and can do
+// anything. Each room has its own token, which only works in that room.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -32,30 +35,67 @@ function sameToken(a, b) {
   return diff === 0;
 }
 
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function newToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/") return text("intent-board is running. See the README for the API.\n");
 
-    const match = url.pathname.match(/^\/r\/([A-Za-z0-9_-]{1,64})\/(hook|intents|claim)$/);
+    const match = url.pathname.match(/^\/r\/([A-Za-z0-9_-]{1,64})(?:\/(hook|intents|claim))?$/);
     if (!match) return text("not found\n", 404);
+    const [, room, action] = match;
 
-    if (!env.BOARD_TOKEN) return text("server has no BOARD_TOKEN configured\n", 503);
-    const auth = request.headers.get("authorization") || "";
-    if (!sameToken(auth, `Bearer ${env.BOARD_TOKEN}`)) return text("unauthorized\n", 401);
+    if (!env.ADMIN_TOKEN) return text("server has no ADMIN_TOKEN configured\n", 503);
+
+    // Requests with no plausible token are refused here, before any room is touched.
+    const bearer = (request.headers.get("authorization") || "").match(/^Bearer (\S{8,200})$/)?.[1];
+    if (!bearer) return text("unauthorized\n", 401);
+    const isAdmin = sameToken(bearer, env.ADMIN_TOKEN);
+
+    // /r/<room> itself is the admin resource: create, rotate or delete the room.
+    if (!action && !isAdmin) return text("unauthorized\n", 401);
 
     const length = Number(request.headers.get("content-length") || 0);
     if (length > MAX_BODY) return text("body too large\n", 413);
 
-    const stub = env.ROOMS.get(env.ROOMS.idFromName(match[1]));
-    return stub.fetch(request);
+    // Tell the room who is calling. Anything the client sent under these
+    // names is overwritten, so it cannot claim to be the admin.
+    const headers = new Headers(request.headers);
+    headers.set("x-board-room", room);
+    headers.set("x-board-admin", isAdmin ? "1" : "0");
+    headers.set("x-board-token-hash", await sha256(bearer));
+    headers.delete("authorization");
+
+    const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
+    return stub.fetch(new Request(request, { headers }));
   },
 };
 
 export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
-    const action = url.pathname.split("/").pop();
+    const action = url.pathname.match(/\/(hook|intents|claim)$/)?.[1];
+    const room = request.headers.get("x-board-room");
+    const isAdmin = request.headers.get("x-board-admin") === "1";
+    const tokenHash = await this.ctx.storage.get("token");
+
+    if (!action) return this.admin(request.method, room, tokenHash);
+
+    // A room that was never created answers exactly like a wrong token.
+    if (!isAdmin && (!tokenHash || tokenHash !== request.headers.get("x-board-token-hash"))) {
+      return text("unauthorized\n", 401);
+    }
+    if (!tokenHash) return text(`no such room: ${room}\n`, 404);
+
     const who = clean(request.headers.get("x-board-who"), 40);
     const files = (request.headers.get("x-board-files") || "")
       .split(",")
@@ -115,6 +155,22 @@ export class Room extends DurableObject {
       return text("");
     }
 
+    return text("method not allowed\n", 405);
+  }
+
+  // Admin operations on the room itself. The worker has already checked the
+  // admin token. The room token is returned once and only its hash is kept.
+  async admin(method, room, tokenHash) {
+    if (method === "PUT") {
+      const token = newToken();
+      await this.ctx.storage.put("token", await sha256(token));
+      const verb = tokenHash ? "rotated the token of" : "created";
+      return text(`${verb} room ${room}\ntoken: ${token}\n`);
+    }
+    if (method === "DELETE") {
+      await this.ctx.storage.deleteAll();
+      return text(tokenHash ? `deleted room ${room}\n` : `no such room: ${room}\n`, tokenHash ? 200 : 404);
+    }
     return text("method not allowed\n", 405);
   }
 

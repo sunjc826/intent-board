@@ -1,7 +1,7 @@
 #!/bin/sh
 # Simulates two people's agents against a local `wrangler dev` instance.
 # Start the worker first:
-#   cd worker && node_modules/.bin/wrangler dev --port 8799 --var BOARD_TOKEN:dev-token
+#   cd worker && node_modules/.bin/wrangler dev --port 8799 --var ADMIN_TOKEN:dev-admin-token
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,6 +23,18 @@ absent() {
   esac
 }
 
+url=http://127.0.0.1:8799
+admin() { BOARD_URL=$url BOARD_ADMIN_TOKEN=dev-admin-token NO_PROXY=127.0.0.1 sh "$here/tools/board-admin" "$@"; }
+status() { # status <token> <path> [curl args]: print the HTTP status
+  t=$1; p=$2; shift 2
+  curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -H "Authorization: Bearer $t" "$@" "$url$p"
+}
+
+out=$(admin create "$room")
+check "admin creates a room" "$out" "created room $room"
+token=$(printf '%s\n' "$out" | sed -n 's/^token: //p')
+other=$(admin create "$room-other" | sed -n 's/^token: //p')
+
 # Two clones of one project, one per person.
 for person in alice bob; do
   mkdir -p "$work/$person/tools"
@@ -33,7 +45,7 @@ for person in alice bob; do
   git -C "$work/$person" commit -q --allow-empty -m init
   cat > "$work/$person/.board.env" <<EOF
 BOARD_URL=http://127.0.0.1:8799
-BOARD_TOKEN=dev-token
+BOARD_TOKEN=$token
 BOARD_ROOM=$room
 EOF
 done
@@ -69,9 +81,23 @@ check "claim confirms" "$out" "claimed."
 out=$(cd "$work/alice" && NO_PROXY=127.0.0.1 tools/board done)
 check "done releases entries" "$out" "released 2 entries"
 
-code=$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' \
-  -H "Authorization: Bearer wrong" "http://127.0.0.1:8799/r/$room/intents")
-check "wrong token is refused" "$code" "401"
+check "wrong token is refused" "$(status wrong-token-000 "/r/$room/intents")" "401"
+check "another room's token is refused" "$(status "$other" "/r/$room/intents")" "401"
+check "a room that does not exist looks the same" "$(status "$token" "/r/$room-nope/intents")" "401"
+check "a room token cannot administer" "$(status "$token" "/r/$room" -X PUT)" "401"
+check "a client cannot claim to be admin" "$(status wrong-token-000 "/r/$room/intents" -H 'X-Board-Admin: 1')" "401"
+check "the admin token can read any room" "$(status dev-admin-token "/r/$room/intents")" "200"
+
+out=$(admin rotate "$room")
+check "admin rotates a room token" "$out" "rotated the token of room $room"
+check "the old token stops working" "$(status "$token" "/r/$room/intents")" "401"
+new=$(printf '%s\n' "$out" | sed -n 's/^token: //p')
+out=$(curl -s --noproxy '*' -H "Authorization: Bearer $new" "$url/r/$room/intents")
+check "the new token works and entries survive rotation" "$out" "bob [working now"
+
+check "admin deletes a room" "$(admin delete "$room")" "deleted room $room"
+check "a deleted room refuses its token" "$(status "$new" "/r/$room/intents")" "401"
+admin delete "$room-other" > /dev/null
 
 # Board unreachable: the hook must stay silent and succeed.
 sed -i.bak 's/8799/8798/' "$work/bob/.board.env"
